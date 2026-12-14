@@ -26,7 +26,7 @@ def polinom_ayristir(polinom: str | int) -> int:
             return int(metin, 16)
         except ValueError:
             # int() kendi İngilizce mesajını atar; biz ortak Türkçe kalıbı veririz.
-            raise ValueError(f"Geçersiz polinom: '{polinom}'")
+            raise ValueError(f"Geçersiz polinom: '{polinom}'") from None
     if metin and all(c in "01" for c in metin):
         return int(metin, 2)
     # Terimler '+' ile ayrılır; GF(2)'de katsayı 1 olduğundan terimler XOR ile birleşir.
@@ -83,33 +83,34 @@ class GF2m(SonluCisimBase):
     def __init__(self, polinom: str | int, kontrol: bool = True) -> None:
         self.polinom = polinom_ayristir(polinom)
         self.m = self.polinom.bit_length() - 1
-        if not 1 <= self.m <= 16:
-            raise ValueError(f"Desteklenmeyen derece (1..16 bekleniyor): '{polinom}'")
+        # m = 1'de x cisme ait değildir (x + 1'de x ≡ 1), üreteç araması sonsuza döner.
+        if not 2 <= self.m <= 16:
+            raise ValueError(f"Desteklenmeyen derece (2..16 bekleniyor): '{polinom}'")
         if kontrol and not indirgenemez_mi(self.polinom):
             raise ValueError(f"Polinom indirgenemez: '{polinom}'")
         self.boyut = 1 << self.m
         # Üreteç kuralı: x (=2) tüm sıfırdışı elemanları üretiyorsa ilkel polinomdur.
         self.ilkel_mi = self._mertebe(0b10) == self.boyut - 1
+        # kontrol=False ile indirgenebilir polinom verilirse cisim oluşmaz, üreteç 0 kalır.
         self.uretec = 0b10 if self.ilkel_mi else next(
-            a for a in range(3, self.boyut) if self._mertebe(a) == self.boyut - 1
+            (a for a in range(3, self.boyut) if self._mertebe(a) == self.boyut - 1), 0
         )
 
     def elemanlar(self, sira: str = "polinom") -> list[int]:
-        if sira == "kuvvet":
-            # α^0, α^1, ... sıfırdışı elemanlar; başa 0 eklenir (0'ın kuvvet karşılığı yok).
-            deger, kuvvetler = 1, []
-            for _ in range(self.boyut - 1):
-                kuvvetler.append(deger)
-                deger = self.carp(deger, self.uretec)
-            return [0] + kuvvetler
-        return list(range(self.boyut))
+        if sira == "polinom":
+            return list(range(self.boyut))
+        if sira != "kuvvet":
+            raise ValueError(f"Geçersiz sıra: '{sira}'")
+        # α^0, α^1, ... sıfırdışı elemanlar; başa 0 eklenir (0'ın kuvvet karşılığı yok).
+        deger, kuvvetler = 1, [0]
+        for _ in range(self.boyut - 1):
+            kuvvetler.append(deger)
+            deger = self.carp(deger, self.uretec)
+        return kuvvetler
 
     def eleman_tablosu(self, sira: str = "polinom") -> list[GFElemanBilgi]:
-        # Her sıfırdışı elemanın α^k indeksini bir kez ayrık logaritma ile çıkar.
-        log, deger = {}, 1
-        for k in range(self.boyut - 1):
-            log[deger] = k
-            deger = self.carp(deger, self.uretec)
+        # α^k indeksleri kuvvet sırasından okunur; aynı döngü ikinci kez yazılmaz.
+        log = {e: k for k, e in enumerate(self.elemanlar("kuvvet")[1:]) if e}
         hex_hane = (self.m + 3) // 4  # m bitlik değer için gereken onaltılık hane sayısı
         tablo = []
         for e in self.elemanlar(sira):
@@ -157,9 +158,11 @@ class GF2m(SonluCisimBase):
         return self.us(a, self.boyut - 2)
 
     def _mertebe(self, a: int) -> int:
-        """a elemanının çarpımsal mertebesi: a^k = 1 olan en küçük k > 0."""
-        deger, k = a, 1
-        while deger != 1:
+        """a elemanının çarpımsal mertebesi: a^k = 1 olan en küçük k > 0 (yoksa 0)."""
+        deger = a
+        # Cisim değilse (sıfır bölen) 1'e hiç ulaşılmayabilir; döngü boyut adımla sınırlı.
+        for k in range(1, self.boyut):
+            if deger == 1:
+                return k
             deger = self.carp(deger, a)
-            k += 1
-        return k
+        return 0
