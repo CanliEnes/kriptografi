@@ -142,10 +142,16 @@ class TestSKutusuUretici(unittest.TestCase):
         self.assertEqual(self.uretici.olustur(GF16, "x^-1").tablo[0], 0)
 
     def test_hatali_ifadeler_valueerror(self) -> None:
-        for ifade in ["", "   ", "x +", "x ^ y", "y", "x^1.5", "(x + 1", "x)", "16", "x $ 2", "sin(x)", "x^"]:
+        hatalilar = ["", "   ", "x +", "x ^ y", "y", "x^1.5", "(x + 1", "x)", "16", "x $ 2",
+                     "sin(x)", "x^", "0x", "0x + 1", "0b", "0b12", "2 3", "x^2^3"]
+        for ifade in hatalilar:
             with self.subTest(ifade=ifade):
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, r"^Geçersiz ifade: "):
                     self.uretici.olustur(GF16, ifade)
+
+    def test_parantezli_us_zinciri(self) -> None:
+        self.assertEqual(self.uretici.olustur(GF16, "(x^2)^3").tablo,
+                         self.uretici.olustur(GF16, "x^6").tablo)
 
 
 class TestKriptanaliz(unittest.TestCase):

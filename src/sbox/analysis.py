@@ -70,9 +70,9 @@ class Kriptanaliz(KriptanalizBase):
         return lat
 
     def analiz_et(self, s_kutusu: list[int]) -> AnalizSonuc:
-        n = _dogrula(s_kutusu)
-        ddt = self.ddt_olustur(s_kutusu)
+        ddt = self.ddt_olustur(s_kutusu)  # S-kutusunu doğrulayan public metotlar
         lat = self.lat_olustur(s_kutusu)
+        n = len(ddt)
 
         # Diferansiyel tekdüzelik: dx = 0 satırı (her zaman DDT[0][0] = N) hariç
         max_ddt = max((max(ddt[dx]) for dx in range(1, n)), default=0)
