@@ -5,22 +5,86 @@ Sorumluluklar:
   1. DDT: DDT[dx][dy] = #{ x in [0, N-1] : S(x) XOR S(x XOR dx) == dy }
   2. LAT: LAT[a][b] = #{ x in [0, N-1] : <a, x> == <b, S(x)> } - N/2
   3. Özet metrikler: max_ddt (diferansiyel tekdüzelik), max_lat, dogrusalsizlik.
+
+Notlar:
+  - <u, v> iç çarpımı, u AND v'nin bitlerinin parite (XOR toplamı) değeridir.
+  - LAT doğrudan sayılırsa O(N^3) işlem gerekir (m = 8 için ~16 milyon).
+    Bunun yerine her b sütunu için Hızlı Walsh-Hadamard Dönüşümü (FWHT)
+    kullanılır: O(N^2 log N).
+      W_b(a) = Σ_x (-1)^(<a,x> XOR <b,S(x)>)  =  2 * LAT[a][b]
 """
 
 from src.contracts import AnalizSonuc, KriptanalizBase
+
+
+def _parite(deger: int) -> int:
+    """deger'in ikili gösterimindeki 1'lerin sayısının paritesi (0 veya 1)."""
+    return bin(deger).count("1") & 1
+
+
+def _dogrula(s_kutusu: list[int]) -> int:
+    """S-kutusunun geçerli olduğunu kontrol eder ve N'yi döndürür."""
+    n = len(s_kutusu)
+    if n == 0 or n & (n - 1):
+        raise ValueError(f"S-kutusu uzunluğu 2'nin kuvveti olmalı (verilen: {n}).")
+    for x, y in enumerate(s_kutusu):
+        if not isinstance(y, int) or not 0 <= y < n:
+            raise ValueError(f"S[{x}] = {y!r} geçersiz; 0 .. {n - 1} aralığında olmalı.")
+    return n
+
+
+def _walsh_hadamard(vektor: list[int]) -> list[int]:
+    """Yerinde olmayan hızlı Walsh-Hadamard dönüşümü (uzunluk 2'nin kuvveti)."""
+    v = list(vektor)
+    h = 1
+    while h < len(v):
+        for i in range(0, len(v), 2 * h):
+            for j in range(i, i + h):
+                u, w = v[j], v[j + h]
+                v[j], v[j + h] = u + w, u - w
+        h *= 2
+    return v
 
 
 class Kriptanaliz(KriptanalizBase):
     """Problem 3 implementasyonu: KriptanalizBase kontratını uygular."""
 
     def ddt_olustur(self, s_kutusu: list[int]) -> list[list[int]]:
-        # TODO (Grup 2): N x N DDT matrisini hesapla.
-        raise NotImplementedError("Grup 2 tarafından implemente edilecek.")
+        n = _dogrula(s_kutusu)
+        ddt = [[0] * n for _ in range(n)]
+        for dx in range(n):
+            satir = ddt[dx]
+            for x in range(n):
+                satir[s_kutusu[x] ^ s_kutusu[x ^ dx]] += 1
+        return ddt
 
     def lat_olustur(self, s_kutusu: list[int]) -> list[list[int]]:
-        # TODO (Grup 2): N x N LAT matrisini (sapma/bias formu) hesapla.
-        raise NotImplementedError("Grup 2 tarafından implemente edilecek.")
+        n = _dogrula(s_kutusu)
+        lat = [[0] * n for _ in range(n)]
+        for b in range(n):
+            # f_b(x) = (-1)^<b, S(x)>
+            isaretler = [1 - 2 * _parite(b & s_kutusu[x]) for x in range(n)]
+            walsh = _walsh_hadamard(isaretler)
+            for a in range(n):
+                lat[a][b] = walsh[a] // 2
+        return lat
 
     def analiz_et(self, s_kutusu: list[int]) -> AnalizSonuc:
-        # TODO (Grup 2): ddt_olustur + lat_olustur + özet metrikleri döndür.
-        raise NotImplementedError("Grup 2 tarafından implemente edilecek.")
+        n = _dogrula(s_kutusu)
+        ddt = self.ddt_olustur(s_kutusu)
+        lat = self.lat_olustur(s_kutusu)
+
+        # Diferansiyel tekdüzelik: dx = 0 satırı (her zaman DDT[0][0] = N) hariç
+        max_ddt = max((max(ddt[dx]) for dx in range(1, n)), default=0)
+        # Maksimum doğrusal sapma: yalnızca (a, b) = (0, 0) hücresi hariç
+        max_lat = max(
+            (abs(lat[a][b]) for a in range(n) for b in range(n) if a or b),
+            default=0,
+        )
+        return AnalizSonuc(
+            ddt=ddt,
+            lat=lat,
+            max_ddt=max_ddt,
+            max_lat=max_lat,
+            dogrusalsizlik=n // 2 - max_lat,
+        )
