@@ -28,6 +28,7 @@ LAT_FORMUL = "LAT[a][b] = #{ x ∈ [0, N−1] | ⟨a, x⟩ = ⟨b, S(x)⟩ } −
 GF_BASLIK = ["Ondalık", "İkili", "Hex", "Kuvvet", "Ters", "Polinom"]
 SBOX_BASLIK = ["x", "x (İkili)", "x (Hex)", "S(x)", "S(x) (İkili)", "S(x) (Hex)"]
 KART_BASLIK = ("Cisim & Boyut", "Birebir (Evet/Hayır)", "Max DDT (δ)", "Max |LAT| & Doğrusalsızlık")
+MAKS_M = 10  # DDT/LAT n×n büyür: m = 10'da ~3 sn, m = 16'da arayüz donar
 
 
 def _tablo_doldur(
@@ -65,16 +66,14 @@ class UygulamaArayuzu(UygulamaArayuzuBase):
         self, polinom: str, ifade: str, sira: str = "polinom"
     ) -> tuple[SonluCisimBase, list[GFElemanBilgi], SBoxSonuc, AnalizSonuc]:
         """Pencere açmadan tüm hesaplama zincirini çalıştırır."""
-        p, f = polinom.strip(), ifade.strip()
-        if not p:
-            raise ValueError(f"Geçersiz polinom: '{p}'")
-        if not f:
-            raise ValueError(f"Geçersiz ifade: '{f}'")
-        cisim = self.cisim_sinifi(p)
+        # Boş/hatalı girdi kontrolü Grup 1 ve 2'de; burada yalnızca tablo boyutu sınırlanır.
+        cisim = self.cisim_sinifi(polinom)
+        if cisim.m > MAKS_M:
+            raise ValueError(f"Tablolar en fazla GF(2^{MAKS_M}) için gösterilir: '{polinom.strip()}'")
         return (
             cisim,
             cisim.eleman_tablosu(sira=sira),
-            (sb := self.sbox_uretici.olustur(cisim, f)),
+            (sb := self.sbox_uretici.olustur(cisim, ifade)),
             self.analizci.analiz_et(sb.tablo),
         )
 
@@ -232,6 +231,14 @@ class UygulamaArayuzu(UygulamaArayuzuBase):
             self._uyari_var.set(str(hata))
             if not self._uyari_serit.winfo_ismapped():
                 self._uyari_serit.pack(fill=tk.X, pady=(0, 8), before=self._ust_kart)
+            # Eski sonuçlar ekranda kalırsa yeni girdiye aitmiş gibi okunur; hepsi temizlenir.
+            self._son_cisim = None
+            self._dizi_var.set("")
+            for v in self._kart_vars:
+                v.set("-")
+            self._kart_boya(R["bg"], R["kenar"], R["metin"])
+            for agac in (self._gf_agac, self._sbox_agac, self._ddt_agac, self._lat_agac):
+                _tablo_doldur(agac, [], [])
             return
 
         if self._uyari_serit.winfo_ismapped():
@@ -243,11 +250,8 @@ class UygulamaArayuzu(UygulamaArayuzuBase):
         self._kart_vars[1].set("Evet" if sbox.birebir else "Hayır")
         self._kart_vars[2].set(f"δ = {analiz.max_ddt}")
         self._kart_vars[3].set(f"|LAT| = {analiz.max_lat} • NLM = {analiz.dogrusalsizlik}")
-        k, b, d = self._kart_widget[1]
         bg, fg = (R["basari_bg"], R["basari"]) if sbox.birebir else (R["hata_bg"], R["hata"])
-        k.configure(bg=bg, highlightbackground=fg)
-        b.configure(bg=bg, fg=R["ikincil"])
-        d.configure(bg=bg, fg=fg)
+        self._kart_boya(bg, fg, fg)
 
         bilgi = {e.ondalik: e for e in elemanlar}
         self._gf_doldur(elemanlar)
@@ -265,6 +269,13 @@ class UygulamaArayuzu(UygulamaArayuzuBase):
                       [(bilgi[i].hex, *r) for i, r in enumerate(analiz.ddt)], gen)
         _tablo_doldur(self._lat_agac, ["a \\ b", *hx],
                       [(bilgi[i].hex, *r) for i, r in enumerate(analiz.lat)], gen)
+
+    def _kart_boya(self, bg: str, kenar: str, fg: str) -> None:
+        """Birebir kartını verilen renklere boyar (başarı, hata veya nötr)."""
+        k, b, d = self._kart_widget[1]
+        k.configure(bg=bg, highlightbackground=kenar)
+        b.configure(bg=bg)
+        d.configure(bg=bg, fg=fg)
 
     def _gf_doldur(self, elemanlar: list[GFElemanBilgi]) -> None:
         satirlar = [(e.ondalik, e.ikili, e.hex, e.kuvvet, e.ters, e.polinom) for e in elemanlar]

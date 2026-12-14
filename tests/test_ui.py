@@ -18,9 +18,11 @@ ORNEK_SBOX_4BIT = [0, 1, 9, 14, 13, 11, 7, 6, 15, 2, 12, 5, 10, 4, 3, 8]
 
 
 class _SahteGF16(SonluCisimBase):
-    """GF(2^4) mock cismi (indirgenemez olmayan polinomda ValueError fırlatır)."""
+    """GF(2^4) mock cismi (boş veya indirgenemez polinomda Grup 1 gibi ValueError fırlatır)."""
 
     def __init__(self, polinom: str | int, kontrol: bool = True) -> None:
+        if not str(polinom).strip():
+            raise ValueError(f"Geçersiz polinom: '{polinom}'")
         if kontrol and str(polinom).strip() == "x^4 + 1":
             raise ValueError(f"Polinom indirgenemez: '{polinom}'")
         self.polinom = 0b10011
@@ -64,7 +66,7 @@ class _SahteGF16(SonluCisimBase):
 
 class _SahteSBox(SKutusuUreticiBase):
     def olustur(self, cisim: SonluCisimBase, ifade: str) -> SBoxSonuc:
-        if ifade == "hatali":
+        if ifade.strip() in ("", "hatali"):
             raise ValueError(f"Geçersiz ifade: '{ifade}'")
         if ifade == "x^3":
             return SBoxSonuc(tablo=[0] * cisim.boyut, m=cisim.m, ifade=ifade, birebir=False)
@@ -143,6 +145,17 @@ class TestUI(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):
                 self.ui._hesapla(polinom, ifade)
+
+    def test_buyuk_cisim_reddedilir(self) -> None:
+        # m = 16'da DDT/LAT 65536×65536 olur ve arayüz donar; sınır MAKS_M = 10.
+        class _SahteBuyuk(_SahteGF16):
+            def __init__(self, polinom: str | int, kontrol: bool = True) -> None:
+                super().__init__(polinom, kontrol)
+                self.m, self.boyut = 11, 2048
+
+        ui = UygulamaArayuzu(_SahteBuyuk, _SahteSBox(), _SahteAnaliz())
+        with self.assertRaisesRegex(ValueError, r"en fazla GF\(2\^10\)"):
+            ui._hesapla("x^11 + x^2 + 1", "x^-1")
 
 
 if __name__ == "__main__":
