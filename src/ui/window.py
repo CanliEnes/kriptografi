@@ -52,6 +52,181 @@ def _kutu(ust: tk.Misc, bg: str = R["bg"], kenar: str = R["kenar"], px: int = 10
     return tk.Frame(ust, bg=bg, highlightbackground=kenar, highlightthickness=1, padx=px, pady=py)
 
 
+# =============================================================================
+# SİMÜLASYON: her hesabın adım adım dökümü (pencereden bağımsız, test edilebilir)
+# Bir adım = (tablo satırı, açıklama cümlesi, satır etiketi)
+# =============================================================================
+
+SIM_MODLAR = {
+    "GF çarpma  (a · b)": "carp",
+    "GF ters alma  (a⁻¹)": "ters",
+    "DDT hücresi  DDT[Δx][Δy]": "ddt",
+    "LAT hücresi  LAT[a][b]": "lat",
+}
+SIM_PARAM = {"carp": ("a =", "b ="), "ters": ("a =", ""), "ddt": ("Δx =", "Δy ="),
+             "lat": ("a =", "b =")}
+SIM_FORMUL = {
+    "carp": "a · b mod P(x): b'nin her biti 1 ise o anki a sonuca XOR'lanır; a her adımda x ile "
+            "çarpılır (sola kaydırılır), m. bit taşarsa P(x) ile XOR'lanarak indirgenir.",
+    "ters": "Fermat: sıfırdan farklı her a için a^(2^m − 1) = 1, yani a⁻¹ = a^(2^m − 2). "
+            "Bu üs kare-al-çarp yöntemiyle hesaplanır (0'ın tersi AES kuralıyla 0).",
+    "ddt": DDT_FORMUL + "   →   her x için çıkış farkı hesaplanır, Δy'ye eşitse sayılır.",
+    "lat": LAT_FORMUL + "   →   <u,v> = (u AND v)'deki 1'lerin paritesi.",
+}
+SIM_HIZ = {"Yavaş": 900, "Normal": 350, "Hızlı": 80, "Çok hızlı": 10}
+Adim = tuple[tuple, str, str]
+
+
+def _ik(deger: int, hane: int) -> str:
+    return format(deger, f"0{hane}b")
+
+
+def _parite(deger: int) -> int:
+    return bin(deger).count("1") & 1
+
+
+def _carp_adimlari(cisim: SonluCisimBase, a: int, b: int) -> tuple[list[str], list[Adim]]:
+    """a · b çarpımını kaydır-ve-XOR adımlarıyla döker, sonucu cisim.carp ile doğrular."""
+    m, p = cisim.m, cisim.polinom
+    adimlar: list[Adim] = [(
+        ("Başla", "-", _ik(a, m), "sonuç = 0", _ik(0, m)),
+        f"a = {_ik(a, m)}, b = {_ik(b, m)}. Sonuç 0'dan başlar; b'nin bitleri sağdan (b0) okunur.",
+        "",
+    )]
+    sonuc, ak = 0, a
+    for i in range(m):
+        if b >> i & 1:
+            sonuc ^= ak
+            adimlar.append(((f"b{i}", "1", _ik(ak, m), "sonuç ⊕= a", _ik(sonuc, m)),
+                            f"b{i} = 1 → o anki a sonuca XOR'lanır: sonuç = {_ik(sonuc, m)}",
+                            "ekle"))
+        else:
+            adimlar.append(((f"b{i}", "0", _ik(ak, m), "eklenmez", _ik(sonuc, m)),
+                            f"b{i} = 0 → bu adımda sonuca bir şey eklenmez", ""))
+        if i == m - 1:
+            break
+        ak <<= 1
+        if ak >> m & 1:
+            tasan, ak = ak, ak ^ p
+            adimlar.append((("a · x", "", f"{_ik(tasan, m + 1)} → {_ik(ak, m)}",
+                             f"taşma → ⊕ P(x) = {_ik(p, m + 1)}", _ik(sonuc, m)),
+                            f"a sola kaydırıldı (x ile çarpıldı), {m}. bit taştı; P(x) ile "
+                            f"XOR'lanınca a = {_ik(ak, m)}", "tasma"))
+        else:
+            adimlar.append((("a · x", "", _ik(ak, m), "sola kaydır", _ik(sonuc, m)),
+                            f"a sola kaydırıldı (x ile çarpıldı), taşma yok: a = {_ik(ak, m)}", ""))
+    dogru = cisim.carp(a, b)
+    kontrol = "✓ cisim.carp() ile aynı" if sonuc == dogru else f"✗ cisim.carp() = {dogru}"
+    adimlar.append((("Sonuç", "", "", kontrol, _ik(sonuc, m)),
+                    f"{a} · {b} = {sonuc}  (0x{sonuc:X} = {_ik(sonuc, m)})   {kontrol}", "sonuc"))
+    return ["Adım", "b'nin biti", "a (o anki)", "İşlem", "Sonuç"], adimlar
+
+
+def _ters_adimlari(cisim: SonluCisimBase, a: int) -> tuple[list[str], list[Adim]]:
+    """a⁻¹ = a^(2^m − 2) üssünü kare-al-çarp adımlarıyla döker."""
+    m, e = cisim.m, cisim.boyut - 2
+    adimlar: list[Adim] = [(
+        ("Başla", f"e = {e} = {_ik(e, m)}", f"0x{a:X} (a^1)", "sonuç = 1", "0x1"),
+        f"a⁻¹ = a^(2^{m} − 2) = a^{e}. Üssün bitleri sağdan okunur; bit 1 ise taban sonuca "
+        "çarpılır, her adımda tabanın karesi alınır.", "",
+    )]
+    sonuc, taban, i, kalan = 1, a, 0, e
+    while kalan:
+        if kalan & 1:
+            sonuc = cisim.carp(sonuc, taban)
+            adimlar.append(((f"bit {i}", "1", f"0x{taban:X} (a^{2 ** i})", "sonuç ·= taban",
+                             f"0x{sonuc:X}"),
+                            f"Üssün {i}. biti 1 → sonuç = sonuç · a^{2 ** i} = 0x{sonuc:X}", "ekle"))
+        else:
+            adimlar.append(((f"bit {i}", "0", f"0x{taban:X} (a^{2 ** i})", "atla", f"0x{sonuc:X}"),
+                            f"Üssün {i}. biti 0 → sonuç değişmez", ""))
+        kalan >>= 1
+        if kalan:
+            taban = cisim.carp(taban, taban)
+            adimlar.append((("kare", "", f"0x{taban:X} (a^{2 ** (i + 1)})", "taban = taban²",
+                             f"0x{sonuc:X}"),
+                            f"Tabanın karesi alındı: a^{2 ** (i + 1)} = 0x{taban:X}", ""))
+        i += 1
+    if a == 0:
+        metin = "0'ın çarpımsal tersi yoktur; AES kuralı gereği ters(0) = 0 kabul edilir."
+    else:
+        carpim = cisim.carp(a, sonuc)
+        ayni = "✓" if sonuc == cisim.ters(a) and carpim == 1 else "✗"
+        metin = (f"a⁻¹ = 0x{sonuc:X}.  Kontrol: 0x{a:X} · 0x{sonuc:X} = {carpim}   "
+                 f"{ayni} cisim.ters() ile aynı")
+    adimlar.append((("Sonuç", "", "", "a · a⁻¹ = 1 ?", f"0x{sonuc:X}"), metin, "sonuc"))
+    return ["Adım", "Üs biti", "Taban", "İşlem", "Sonuç"], adimlar
+
+
+def _ddt_adimlari(s: list[int], dx: int, dy: int, beklenen: int) -> tuple[list[str], list[Adim]]:
+    """DDT[dx][dy] hücresini x = 0 .. N−1 üzerinden tek tek sayar."""
+    n, sayac = len(s), 0
+    adimlar: list[Adim] = [(
+        ("-",) * 7,
+        f"Her x için S(x) ⊕ S(x ⊕ 0x{dx:X}) hesaplanır; sonuç Δy = 0x{dy:X} ise sayaç artar.", "",
+    )]
+    for x in range(n):
+        x2 = x ^ dx
+        fark = s[x] ^ s[x2]
+        esit = fark == dy
+        sayac += esit
+        adimlar.append((
+            (f"0x{x:X}", f"0x{x2:X}", f"0x{s[x]:X}", f"0x{s[x2]:X}", f"0x{fark:X}",
+             "✓" if esit else "", sayac),
+            f"x = 0x{x:X}:  S(0x{x:X}) ⊕ S(0x{x2:X}) = 0x{s[x]:X} ⊕ 0x{s[x2]:X} = 0x{fark:X}"
+            + (f"  = Δy → sayaç {sayac}" if esit else "  ≠ Δy"),
+            "eslesti" if esit else "",
+        ))
+    kontrol = "✓ tablodaki değerle aynı" if sayac == beklenen else f"✗ tabloda {beklenen}"
+    adimlar.append((("", "", "", "", "", "Toplam", sayac),
+                    f"DDT[0x{dx:X}][0x{dy:X}] = {sayac}   →   olasılık {sayac}/{n}   {kontrol}",
+                    "sonuc"))
+    return ["x", "x ⊕ Δx", "S(x)", "S(x ⊕ Δx)", "Fark", "= Δy ?", "Sayaç"], adimlar
+
+
+def _lat_adimlari(s: list[int], m: int, a: int, b: int, beklenen: int
+                  ) -> tuple[list[str], list[Adim]]:
+    """LAT[a][b] hücresini parite eşleşmelerini sayarak döker."""
+    n, sayac = len(s), 0
+    adimlar: list[Adim] = [(
+        ("-",) * 8,
+        f"Her x için <a,x> ve <b,S(x)> pariteleri karşılaştırılır (a = {_ik(a, m)}, "
+        f"b = {_ik(b, m)}); eşitlerin sayısından N/2 = {n // 2} çıkarılır.", "",
+    )]
+    for x in range(n):
+        pa, pb = _parite(a & x), _parite(b & s[x])
+        esit = pa == pb
+        sayac += esit
+        adimlar.append((
+            (f"0x{x:X}", _ik(x, m), pa, f"0x{s[x]:X}", _ik(s[x], m), pb, "✓" if esit else "",
+             sayac),
+            f"x = {_ik(x, m)}: a AND x = {_ik(a & x, m)} → parite {pa};   "
+            f"b AND S(x) = {_ik(b & s[x], m)} → parite {pb}"
+            + (f"   eşit → sayaç {sayac}" if esit else "   farklı"),
+            "eslesti" if esit else "",
+        ))
+    sonuc = sayac - n // 2
+    kontrol = "✓ tablodaki değerle aynı" if sonuc == beklenen else f"✗ tabloda {beklenen}"
+    adimlar.append((("", "", "", "", "", "", "Toplam", sayac),
+                    f"LAT[0x{a:X}][0x{b:X}] = {sayac} − {n // 2} = {sonuc}   {kontrol}", "sonuc"))
+    return ["x", "x (ikili)", "<a,x>", "S(x)", "S(x) (ikili)", "<b,S(x)>", "Eşit?",
+            "Sayaç"], adimlar
+
+
+def _karistir(r1: str, r2: str, t: float) -> str:
+    """İki hex rengi t oranında karıştırır (ısı haritası için)."""
+    a = [int(r1[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(r2[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(x + (y - x) * t):02X}" for x, y in zip(a, b))
+
+
+def _isi_rengi(deger: int, enbuyuk: int, isaretli: bool) -> tuple[str, bool]:
+    """Hücre rengi ve yazının beyaz olup olmayacağı (pozitif mavi, negatif kırmızı)."""
+    t = min(1.0, abs(deger) / enbuyuk) if enbuyuk else 0.0
+    hedef = R["hata"] if isaretli and deger < 0 else R["mavi_h"]
+    return _karistir(R["bg"], hedef, t * 0.9), t > 0.55
+
+
 class UygulamaArayuzu(UygulamaArayuzuBase):
     """Problem 4 implementasyonu: UygulamaArayuzuBase kontratını uygular."""
 
@@ -120,12 +295,409 @@ class UygulamaArayuzu(UygulamaArayuzuBase):
         return agac
 
     def _matris_sekmesi(self, defter: ttk.Notebook, ad: str, formul: str) -> ttk.Treeview:
+        tur = "ddt" if "DDT" in ad else "lat"
         s = tk.Frame(defter, bg=R["bg"], padx=8, pady=8)
         defter.add(s, text=ad)
-        tk.Label(s, text=formul, bg=R["bg"], fg=R["ikincil"], font=F_UI).pack(
-            anchor=tk.W, pady=(0, 8)
-        )
-        return self._agac_olustur(s)
+        tk.Label(s, text=formul, bg=R["bg"], fg=R["ikincil"], font=F_UI).pack(anchor=tk.W)
+        bar = tk.Frame(s, bg=R["bg"])
+        bar.pack(fill=tk.X, pady=(4, 8))
+        gorunum = tk.StringVar(s, value="isi")
+        govde = tk.Frame(s, bg=R["bg"])
+        for metin, val in (("Isı haritası", "isi"), ("Tablo", "tablo")):
+            ttk.Radiobutton(bar, text=metin, variable=gorunum, value=val,
+                            command=lambda: self._gorunum_degisti(tur)).pack(side=tk.LEFT,
+                                                                             padx=(0, 12))
+        bilgi = tk.StringVar(s, value="Bir hücreye tıklayın: o hücrenin nasıl hesaplandığı "
+                                      "6. Simülasyon sekmesinde adım adım açılır.")
+        tk.Label(bar, textvariable=bilgi, bg=R["bg"], fg=R["mavi"], font=F_KUCUK).pack(side=tk.LEFT)
+        govde.pack(fill=tk.BOTH, expand=True)
+        isi_kutu = _kutu(govde, px=0, py=0)
+        tuval = tk.Canvas(isi_kutu, bg=R["bg"], highlightthickness=0)
+        dy = ttk.Scrollbar(isi_kutu, orient=tk.VERTICAL, command=tuval.yview)
+        dx = ttk.Scrollbar(isi_kutu, orient=tk.HORIZONTAL, command=tuval.xview)
+        tuval.configure(yscrollcommand=dy.set, xscrollcommand=dx.set)
+        dy.pack(side=tk.RIGHT, fill=tk.Y)
+        dx.pack(side=tk.BOTTOM, fill=tk.X)
+        tuval.pack(fill=tk.BOTH, expand=True)
+        tuval.bind("<Button-1>", lambda e: self._isi_tikla(tur, e, False))
+        tuval.bind("<Motion>", lambda e: self._isi_tikla(tur, e, True))
+        tablo_kutu = tk.Frame(govde, bg=R["bg"])
+        agac = self._agac_olustur(tablo_kutu)
+        agac.bind("<ButtonRelease-1>", lambda e: self._tablo_tikla(tur, agac, e))
+        if not hasattr(self, "_matris_ui"):
+            self._matris_ui: dict[str, dict] = {}
+        self._matris_ui[tur] = {"gorunum": gorunum, "isi": isi_kutu, "tablo": tablo_kutu,
+                                "tuval": tuval, "bilgi": bilgi, "hucre": 0, "ust": 0}
+        isi_kutu.pack(fill=tk.BOTH, expand=True)
+        return agac
+
+    def _gorunum_degisti(self, tur: str) -> None:
+        u = self._matris_ui[tur]
+        acik, kapali = ("isi", "tablo") if u["gorunum"].get() == "isi" else ("tablo", "isi")
+        u[kapali].pack_forget()
+        u[acik].pack(fill=tk.BOTH, expand=True)
+
+    def _isi_ciz(self, tur: str) -> None:
+        """DDT veya LAT matrisini renkli hücrelerle çizer (değer büyüdükçe koyulaşır)."""
+        u = self._matris_ui[tur]
+        t = u["tuval"]
+        t.delete("all")
+        analiz = getattr(self, "_son_analiz", None)
+        if analiz is None:
+            return
+        matris = analiz.ddt if tur == "ddt" else analiz.lat
+        n = len(matris)
+        enbuyuk = analiz.max_ddt if tur == "ddt" else analiz.max_lat
+        hucre = max(3, min(36, 640 // n))
+        ust = 34 if n <= 64 else 6
+        u["hucre"], u["ust"] = hucre, ust
+        yaz = n <= 32
+        for i in range(n):
+            if yaz:
+                t.create_text(ust - 6, ust + i * hucre + hucre / 2, text=f"{i:X}", anchor=tk.E,
+                              font=F_KUCUK, fill=R["ikincil"])
+                t.create_text(ust + i * hucre + hucre / 2, ust - 10, text=f"{i:X}",
+                              font=F_KUCUK, fill=R["ikincil"])
+            for j in range(n):
+                v = matris[i][j]
+                renk, beyaz = _isi_rengi(v, enbuyuk, tur == "lat")
+                x0, y0 = ust + j * hucre, ust + i * hucre
+                t.create_rectangle(x0, y0, x0 + hucre, y0 + hucre, fill=renk,
+                                   outline=R["kenar"] if yaz else "")
+                if yaz and v:
+                    t.create_text(x0 + hucre / 2, y0 + hucre / 2, text=str(v), font=F_KUCUK,
+                                  fill=R["beyaz"] if beyaz else R["metin"])
+        if yaz:
+            t.create_text(6, 10, anchor=tk.W, font=F_KUCUK, fill=R["ikincil"],
+                          text="satır: Δx" if tur == "ddt" else "satır: a, sütun: b")
+        t.configure(scrollregion=(0, 0, ust + n * hucre + 10, ust + n * hucre + 10))
+
+    def _isi_tikla(self, tur: str, olay: tk.Event, sadece_goster: bool) -> None:
+        u = self._matris_ui[tur]
+        analiz = getattr(self, "_son_analiz", None)
+        if analiz is None or not u["hucre"]:
+            return
+        t = u["tuval"]
+        j = int((t.canvasx(olay.x) - u["ust"]) // u["hucre"])
+        i = int((t.canvasy(olay.y) - u["ust"]) // u["hucre"])
+        matris = analiz.ddt if tur == "ddt" else analiz.lat
+        if not (0 <= i < len(matris) and 0 <= j < len(matris)):
+            return
+        ad = "DDT" if tur == "ddt" else "LAT"
+        u["bilgi"].set(f"{ad}[0x{i:X}][0x{j:X}] = {matris[i][j]}   (tıkla → adım adım simülasyon)")
+        if not sadece_goster:
+            self._sim_ac(tur, i, j)
+
+    def _tablo_tikla(self, tur: str, agac: ttk.Treeview, olay: tk.Event) -> None:
+        if agac.identify_region(olay.x, olay.y) != "cell":
+            return
+        satir, sutun = agac.identify_row(olay.y), int(agac.identify_column(olay.x)[1:]) - 2
+        if satir and sutun >= 0:
+            self._sim_ac(tur, agac.index(satir), sutun)
+
+    # --- 6. Simülasyon sekmesi ------------------------------------------------
+    def _sim_sekmesi(self, kok: tk.Tk, defter: ttk.Notebook) -> None:
+        """Seçilen hesabı (çarpma, ters, DDT/LAT hücresi) adım adım oynatan sekmeyi kurar."""
+        self._sim_adimlar: list[Adim] = []
+        self._sim_k, self._sim_oynuyor, self._sim_n = 0, False, 0
+        self._sim_mod_var = tk.StringVar(kok, value=next(iter(SIM_MODLAR)))
+        self._sim_p1, self._sim_p2 = tk.StringVar(kok), tk.StringVar(kok)
+        self._sim_hiz = tk.StringVar(kok, value="Normal")
+        self._sim_aciklama, self._sim_ilerleme = tk.StringVar(kok), tk.StringVar(kok)
+        self._sim_formul = tk.StringVar(kok)
+        s = tk.Frame(defter, bg=R["bg"], padx=8, pady=8)
+        defter.add(s, text="6. Simülasyon")
+
+        ust = _kutu(s, bg=R["kart"], px=10, py=8)
+        ust.pack(fill=tk.X, pady=(0, 6))
+        tk.Label(ust, text="Simülasyon:", bg=R["kart"], font=F_KALIN).pack(side=tk.LEFT)
+        mod = ttk.Combobox(ust, textvariable=self._sim_mod_var, values=list(SIM_MODLAR),
+                           state="readonly", width=26, font=F_UI)
+        mod.pack(side=tk.LEFT, padx=(6, 12))
+        mod.bind("<<ComboboxSelected>>", lambda _e: self._sim_varsayilan())
+        self._sim_etiket = []
+        for var in (self._sim_p1, self._sim_p2):
+            et = tk.Label(ust, bg=R["kart"], font=F_KALIN)
+            et.pack(side=tk.LEFT)
+            e = ttk.Entry(ust, textvariable=var, width=8, font=F_KOD)
+            e.pack(side=tk.LEFT, padx=(4, 10))
+            e.bind("<Return>", lambda _e: self._sim_baslat())
+            self._sim_etiket.append((et, e))
+        ttk.Button(ust, text="Başlat", style="Birincil.TButton", command=self._sim_baslat).pack(
+            side=tk.LEFT, padx=(0, 10))
+        tk.Label(ust, text="Hız:", bg=R["kart"], fg=R["ikincil"], font=F_KUCUK).pack(side=tk.LEFT)
+        ttk.Combobox(ust, textvariable=self._sim_hiz, values=list(SIM_HIZ), state="readonly",
+                     width=9, font=F_KUCUK).pack(side=tk.LEFT, padx=(4, 0))
+
+        kontrol = tk.Frame(s, bg=R["bg"])
+        kontrol.pack(fill=tk.X, pady=(0, 6))
+        for metin, komut in (("⏮ Baştan", self._sim_bastan), ("◀ Geri", self._sim_geri),
+                             ("İleri ▶", self._sim_ileri)):
+            ttk.Button(kontrol, text=metin, style="Ornek.TButton", command=komut).pack(
+                side=tk.LEFT, padx=(0, 6))
+        self._sim_oynat_btn = ttk.Button(kontrol, text="▶ Oynat", style="Ornek.TButton",
+                                         command=self._sim_oynat)
+        self._sim_oynat_btn.pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(kontrol, text="Sona ⏭", style="Ornek.TButton", command=self._sim_sona).pack(
+            side=tk.LEFT, padx=(0, 12))
+        tk.Label(kontrol, textvariable=self._sim_ilerleme, bg=R["bg"], fg=R["ikincil"],
+                 font=F_KUCUK).pack(side=tk.LEFT)
+
+        tk.Label(s, textvariable=self._sim_formul, bg=R["bg"], fg=R["ikincil"], font=F_KUCUK,
+                 anchor=tk.W, justify=tk.LEFT, wraplength=1040).pack(fill=tk.X)
+        self._sim_aciklama_lbl = tk.Label(
+            s, textvariable=self._sim_aciklama, bg=R["basari_bg"], fg=R["metin"], font=F_DEG,
+            anchor=tk.W, justify=tk.LEFT, wraplength=1040, padx=10, pady=8,
+            highlightbackground=R["basari"], highlightthickness=1)
+        self._sim_aciklama_lbl.pack(fill=tk.X, pady=(6, 8))
+        self._sim_tuval = tk.Canvas(s, bg=R["bg"], height=190, highlightthickness=1,
+                                    highlightbackground=R["kenar"])
+        self._sim_tuval.pack(fill=tk.X, pady=(0, 8))
+        self._sim_tuval.bind("<Configure>", lambda _e: self._sim_grafik())
+        self._sim_agac = self._agac_olustur(s)
+        for etiket, bg, fg in (("ekle", R["basari_bg"], R["metin"]),
+                               ("eslesti", R["basari_bg"], R["metin"]),
+                               ("tasma", R["hata_bg"], R["metin"]),
+                               ("sonuc", "#EFF6FF", R["mavi_h"]),
+                               ("simdiki", R["mavi"], R["beyaz"])):
+            self._sim_agac.tag_configure(etiket, background=bg, foreground=fg)
+        self._sim_varsayilan()
+
+    def _sim_ac(self, mod: str, p1: int, p2: int) -> None:
+        """Başka sekmeden (DDT/LAT hücresi) simülasyonu doğrudan açar."""
+        self._sim_mod_var.set(next(k for k, v in SIM_MODLAR.items() if v == mod))
+        self._sim_param_goster()
+        self._sim_p1.set(f"0x{p1:X}")
+        self._sim_p2.set(f"0x{p2:X}")
+        self._defter.select(len(self._defter.tabs()) - 1)
+        self._sim_baslat()
+
+    def _sim_param_goster(self) -> None:
+        mod = SIM_MODLAR[self._sim_mod_var.get()]
+        for (et, e), metin in zip(self._sim_etiket, SIM_PARAM[mod]):
+            et.configure(text=metin)
+            e.configure(state="normal" if metin else "disabled")
+        self._sim_formul.set(SIM_FORMUL[mod])
+
+    def _sim_varsayilan(self) -> None:
+        """Seçilen mod için anlamlı başlangıç değerleri koyar ve simülasyonu hazırlar."""
+        self._sim_param_goster()
+        cisim, analiz = self._son_cisim, getattr(self, "_son_analiz", None)
+        if cisim is None or analiz is None:
+            self._sim_temizle("Önce üstten geçerli bir polinom ve fonksiyon hesaplayın.")
+            return
+        mod, n = SIM_MODLAR[self._sim_mod_var.get()], cisim.boyut
+        if mod == "carp":
+            p1, p2 = (0x57, 0x83) if n == 256 else (n * 7 // 16, n * 11 // 16)
+        elif mod == "ters":
+            p1, p2 = (0x53 if n == 256 else 2), 0
+        else:
+            matris = analiz.ddt if mod == "ddt" else analiz.lat
+            hedef = analiz.max_ddt if mod == "ddt" else analiz.max_lat
+            p1, p2 = next(((i, j) for i in range(n) for j in range(n)
+                           if (i or j) and abs(matris[i][j]) == hedef), (1, 1))
+        self._sim_p1.set(f"0x{p1:X}")
+        self._sim_p2.set(f"0x{p2:X}")
+        self._sim_baslat()
+
+    def _sim_temizle(self, mesaj: str) -> None:
+        self._sim_durdur()
+        self._sim_adimlar, self._sim_k = [], 0
+        self._sim_agac.delete(*self._sim_agac.get_children())
+        self._sim_aciklama.set(mesaj)
+        self._sim_ilerleme.set("")
+
+    def _sim_baslat(self) -> None:
+        cisim, analiz, sbox = self._son_cisim, getattr(self, "_son_analiz", None), self._son_sbox
+        if cisim is None or analiz is None or sbox is None:
+            self._sim_temizle("Önce üstten geçerli bir polinom ve fonksiyon hesaplayın.")
+            return
+        mod, n = SIM_MODLAR[self._sim_mod_var.get()], cisim.boyut
+        try:
+            p1 = int(self._sim_p1.get().strip(), 0)
+            p2 = int(self._sim_p2.get().strip() or "0", 0) if mod != "ters" else 0
+            if not (0 <= p1 < n and 0 <= p2 < n):
+                raise ValueError
+        except ValueError:
+            self._sim_temizle(f"Değerler 0 .. {n - 1} (0x{n - 1:X}) aralığında bir sayı olmalı "
+                              "(ör. 5, 0xB, 0b101).")
+            return
+        if mod == "carp":
+            basliklar, adimlar = _carp_adimlari(cisim, p1, p2)
+        elif mod == "ters":
+            basliklar, adimlar = _ters_adimlari(cisim, p1)
+        elif mod == "ddt":
+            basliklar, adimlar = _ddt_adimlari(sbox.tablo, p1, p2, analiz.ddt[p1][p2])
+        else:
+            basliklar, adimlar = _lat_adimlari(sbox.tablo, cisim.m, p1, p2, analiz.lat[p1][p2])
+        self._sim_durdur()
+        _tablo_doldur(self._sim_agac, basliklar, [])
+        self._sim_adimlar, self._sim_k = adimlar, 0
+        self._sim_ileri()
+
+    def _sim_etiket_ver(self, k: int, simdiki: bool) -> None:
+        ogeler = self._sim_agac.get_children()
+        if 0 <= k < len(ogeler):
+            etiket = self._sim_adimlar[k][2]
+            self._sim_agac.item(ogeler[k], tags=("simdiki",) if simdiki else
+                                ((etiket,) if etiket else ("cift" if k % 2 == 0 else "tek",)))
+
+    def _sim_yazi(self) -> None:
+        k, toplam = self._sim_k, len(self._sim_adimlar)
+        self._sim_ilerleme.set(f"Adım {k} / {toplam}")
+        if k:
+            self._sim_aciklama.set(self._sim_adimlar[k - 1][1])
+        bitti = k == toplam
+        self._sim_aciklama_lbl.configure(
+            bg=R["basari_bg"] if bitti else "#EFF6FF",
+            highlightbackground=R["basari"] if bitti else R["mavi"])
+        self._sim_grafik()
+
+    def _bitler_ciz(self, x: int, y: int, deger: int, m: int, baslik: str,
+                    vurgu: int | None = None, kare: int = 30) -> None:
+        """Bir değeri soldan sağa m bitlik kareler olarak çizer (1 = mavi)."""
+        t = self._sim_tuval
+        t.create_text(x - 12, y + kare / 2, text=baslik, anchor=tk.E, font=F_KALIN,
+                      fill=R["metin"])
+        for i in range(m):
+            bit = m - 1 - i
+            bir = deger >> bit & 1
+            x0 = x + i * (kare + 4)
+            t.create_rectangle(x0, y, x0 + kare, y + kare, fill=R["mavi"] if bir else R["bg"],
+                               outline=R["hata"] if bit == vurgu else R["mavi"],
+                               width=3 if bit == vurgu else 1)
+            t.create_text(x0 + kare / 2, y + kare / 2, text=str(bir), font=F_KALIN,
+                          fill=R["beyaz"] if bir else R["mavi"])
+        t.create_text(x + m * (kare + 4) + 8, y + kare / 2, text=f"= 0x{deger:X} ({deger})",
+                      anchor=tk.W, font=F_KOD, fill=R["ikincil"])
+
+    def _sim_grafik(self) -> None:
+        """Simülasyonun o anki adımını grafik olarak çizer."""
+        t = self._sim_tuval
+        t.delete("all")
+        k, adimlar, cisim, sbox = self._sim_k, self._sim_adimlar, self._son_cisim, self._son_sbox
+        if not adimlar or cisim is None or sbox is None:
+            return
+        mod, m, n = SIM_MODLAR[self._sim_mod_var.get()], cisim.m, cisim.boyut
+        w = max(t.winfo_width(), 900)
+        satir = adimlar[k - 1][0] if k else adimlar[0][0]
+        try:
+            p1, p2 = int(self._sim_p1.get(), 0), int(self._sim_p2.get() or "0", 0)
+        except ValueError:
+            return
+        if mod == "carp":
+            ak = int(str(satir[2]).split("→")[-1].strip() or "0", 2) if satir[2] else p1
+            sonuc = int(str(satir[4]), 2)
+            bit = int(satir[0][1:]) if str(satir[0]).startswith("b") else None
+            self._bitler_ciz(200, 14, ak, m, "a (o anki)")
+            self._bitler_ciz(200, 64, p2, m, "b", vurgu=bit)
+            self._bitler_ciz(200, 124, sonuc, m, "Sonuç", kare=34)
+            t.create_text(200, 106, anchor=tk.W, font=F_KUCUK, fill=R["hata"],
+                          text="kırmızı çerçeve: b'nin şu an okunan biti")
+            return
+        if mod == "ters":
+            e = n - 2
+            bit = int(satir[0].split()[1]) if str(satir[0]).startswith("bit") else None
+            self._bitler_ciz(200, 14, e, m, f"Üs e = {e}", vurgu=bit)
+            taban = int(str(satir[2]).split()[0], 16) if satir[2] else 0
+            sonuc = int(str(satir[4]), 16)
+            self._bitler_ciz(200, 70, taban, m, "Taban")
+            self._bitler_ciz(200, 126, sonuc, m, "Sonuç", kare=34)
+            return
+        # DDT / LAT: her x bir kare; işlenen x'ler yeşil (eşleşti) ya da gri, şu anki mavi
+        islenen = max(0, k - 1)
+        sayac = sum(1 for a in adimlar[1:k] if a[2] == "eslesti")
+        sutun = min(n, 64)
+        kare = max(6, min(26, (w - 260) // sutun - 2))
+        for x in range(n):
+            r, c = divmod(x, sutun)
+            x0, y0 = 20 + c * (kare + 2), 14 + r * (kare + 2)
+            if x < islenen:
+                renk = R["basari"] if adimlar[x + 1][2] == "eslesti" else "#CBD5E1"
+            else:
+                renk = R["bg"]
+            if x == islenen - 1 and k <= n:
+                renk = R["mavi"]
+            t.create_rectangle(x0, y0, x0 + kare, y0 + kare, fill=renk, outline=R["kenar"])
+            if kare >= 20:
+                t.create_text(x0 + kare / 2, y0 + kare / 2, text=f"{x:X}", font=F_KUCUK,
+                              fill=R["beyaz"] if renk in (R["basari"], R["mavi"]) else R["ikincil"])
+        # sayaç çubuğu
+        y_bar, x_bar, uzun = 150, 20, w - 60
+        t.create_rectangle(x_bar, y_bar, x_bar + uzun, y_bar + 22, fill=R["kart"],
+                           outline=R["kenar"])
+        t.create_rectangle(x_bar, y_bar, x_bar + uzun * sayac / n, y_bar + 22,
+                           fill=R["basari"], outline="")
+        t.create_text(x_bar + 8, y_bar + 11, anchor=tk.W, font=F_KALIN, fill=R["metin"],
+                      text=f"Sayaç: {sayac} / {n} x işlendi: {islenen}")
+        if mod == "lat":
+            orta = x_bar + uzun / 2
+            t.create_line(orta, y_bar - 6, orta, y_bar + 28, fill=R["hata"], width=2)
+            t.create_text(orta + 6, y_bar - 6, anchor=tk.W, font=F_KUCUK, fill=R["hata"],
+                          text=f"N/2 = {n // 2}  (sapma = sayaç − N/2 = {sayac - n // 2})")
+        t.create_text(w - 30, 14, anchor=tk.NE, font=F_KUCUK, fill=R["ikincil"],
+                      text="yeşil: eşleşti   gri: eşleşmedi   mavi: şu anki x")
+
+    def _sim_ileri(self) -> None:
+        if self._sim_k >= len(self._sim_adimlar):
+            self._sim_durdur()
+            return
+        self._sim_etiket_ver(self._sim_k - 1, False)
+        satir = self._sim_adimlar[self._sim_k][0]
+        oge = self._sim_agac.insert("", tk.END, values=satir, tags=("simdiki",))
+        self._sim_agac.see(oge)
+        self._sim_k += 1
+        self._sim_yazi()
+
+    def _sim_geri(self) -> None:
+        self._sim_durdur()
+        if self._sim_k <= 1:
+            return
+        self._sim_agac.delete(self._sim_agac.get_children()[-1])
+        self._sim_k -= 1
+        self._sim_etiket_ver(self._sim_k - 1, True)
+        self._sim_yazi()
+
+    def _sim_bastan(self) -> None:
+        self._sim_durdur()
+        self._sim_agac.delete(*self._sim_agac.get_children())
+        self._sim_k = 0
+        self._sim_ileri()
+
+    def _sim_sona(self) -> None:
+        self._sim_durdur()
+        self._sim_etiket_ver(self._sim_k - 1, False)
+        for k in range(self._sim_k, len(self._sim_adimlar)):
+            satir, _, etiket = self._sim_adimlar[k]
+            self._sim_agac.insert("", tk.END, values=satir, tags=(
+                (etiket,) if etiket else ("cift" if k % 2 == 0 else "tek",)))
+        self._sim_k = len(self._sim_adimlar)
+        self._sim_etiket_ver(self._sim_k - 1, True)
+        if self._sim_k:
+            self._sim_agac.see(self._sim_agac.get_children()[-1])
+        self._sim_yazi()
+
+    def _sim_oynat(self) -> None:
+        if self._sim_oynuyor:
+            self._sim_durdur()
+            return
+        if self._sim_k >= len(self._sim_adimlar):
+            self._sim_bastan()
+        self._sim_oynuyor = True
+        self._sim_oynat_btn.configure(text="⏸ Durdur")
+        self._sim_tik()
+
+    def _sim_tik(self) -> None:
+        if not self._sim_oynuyor:
+            return
+        self._sim_ileri()
+        if self._sim_oynuyor:
+            self._kok.after(SIM_HIZ[self._sim_hiz.get()], self._sim_tik)
+
+    def _sim_durdur(self) -> None:
+        self._sim_oynuyor = False
+        if hasattr(self, "_sim_oynat_btn"):
+            self._sim_oynat_btn.configure(text="▶ Oynat")
 
     def _arayuz_kur(self, kok: tk.Tk) -> None:
         self._kok = kok
@@ -224,6 +796,9 @@ class UygulamaArayuzu(UygulamaArayuzuBase):
         self._ddt_agac = self._matris_sekmesi(defter, "3. DDT", DDT_FORMUL)
         self._lat_agac = self._matris_sekmesi(defter, "4. LAT", LAT_FORMUL)
         self._sema_sekmesi(kok, defter)
+        self._defter = defter
+        self._son_analiz: AnalizSonuc | None = None
+        self._sim_sekmesi(kok, defter)
 
     def _sema_sekmesi(self, kok: tk.Tk, defter: ttk.Notebook) -> None:
         """S-kutusunu giriş → kutu → çıkış şeklinde çizen sekmeyi kurar."""
@@ -384,8 +959,11 @@ class UygulamaArayuzu(UygulamaArayuzuBase):
             self._kart_boya(R["bg"], R["kenar"], R["metin"])
             for agac in (self._gf_agac, self._sbox_agac, self._ddt_agac, self._lat_agac):
                 _tablo_doldur(agac, [], [])
-            self._son_sbox = None
+            self._son_sbox, self._son_analiz = None, None
             self._sema_ciz()
+            self._isi_ciz("ddt")
+            self._isi_ciz("lat")
+            self._sim_temizle("Önce üstten geçerli bir polinom ve fonksiyon hesaplayın.")
             return
 
         if self._uyari_serit.winfo_ismapped():
@@ -420,6 +998,10 @@ class UygulamaArayuzu(UygulamaArayuzuBase):
         self._son_sbox, self._son_bilgi = sbox, bilgi
         self._secim.configure(to=n - 1)
         self._sema_ciz()
+        self._son_analiz = analiz
+        self._isi_ciz("ddt")
+        self._isi_ciz("lat")
+        self._sim_varsayilan()
 
     def _kart_boya(self, bg: str, kenar: str, fg: str) -> None:
         """Birebir kartını verilen renklere boyar (başarı, hata veya nötr)."""
