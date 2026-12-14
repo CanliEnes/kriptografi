@@ -13,14 +13,13 @@ Desteklenen ifade dili (tüm işlemler GF(2^m) içinde yapılır):
                     GF(2^m) elemanıdır, 2^m'den küçük olmalıdır.
                     a / α : cismin üreteci (cisim.uretec)
   - Toplama       : +  ve  -  (GF(2^m)'de ikisi de XOR'dur)
-  - Çarpma        : *  veya yan yana yazım (2x, 3(x+1))
+  - Çarpma        : *  veya yan yana yazım (2x, 3(x+1)); iki sayı yan yana yazılamaz.
   - Üs            : ^  veya  ** ; tam sayı, negatif olabilir (x^-1, x^(-3)).
                     Negatif üs çarpımsal ters üzerinden hesaplanır (ters(0) == 0).
+                    Üs zinciri (x^2^3) belirsiz olduğu için kabul edilmez; (x^2)^3 yazılır.
   - Fonksiyonlar  : ters(...) / inv(...)  -> çarpımsal ters
   - Parantez      : ( ... )
 """
-
-from __future__ import annotations
 
 import re
 from typing import Callable
@@ -33,7 +32,7 @@ _Ifade = Callable[[int], int]
 _TOKEN_DESENI = re.compile(
     r"""
     \s*(?:
-        (?P<sayi>0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)
+        (?P<sayi>0[xXbB]\w*|\d+)
       | (?P<isim>[A-Za-zα_][A-Za-z0-9_]*)
       | (?P<op>\*\*|[+\-*^()])
     )
@@ -42,6 +41,14 @@ _TOKEN_DESENI = re.compile(
 )
 
 _FONKSIYONLAR = {"ters", "inv"}
+
+
+def _sayi(metin: str) -> int:
+    """Ondalık, 0x.. veya 0b.. yazılmış sayıyı okur; '0x' gibi yarım yazımı reddeder."""
+    try:
+        return int(metin, 0) if metin[:2].lower() in ("0x", "0b") else int(metin)
+    except ValueError:
+        raise ValueError(f"Hatalı sayı: {metin!r}") from None
 
 
 def _tokenlere_ayir(ifade: str) -> list[tuple[str, str]]:
@@ -70,9 +77,9 @@ class _Ayristirici:
 
     Dilbilgisi:
         toplam   := terim (('+' | '-') terim)*
-        terim    := isaretli (('*')? carpan)*        # yan yana yazım = çarpma
+        terim    := isaretli ('*' carpan | yan_yana)*  # yan_yana: x, a, ters(..) veya '('
         isaretli := ('+' | '-')* carpan              # GF(2^m)'de -a == a
-        carpan   := birincil ('^' tamsayi)*
+        carpan   := birincil ('^' tamsayi)?
         tamsayi  := ('+' | '-')? SAYI | '(' ('+' | '-')? SAYI ')'
         birincil := SAYI | 'x' | 'a' | 'α' | FONK '(' toplam ')' | '(' toplam ')'
     """
@@ -102,22 +109,8 @@ class _Ayristirici:
         token = self._bak()
         return token is not None and token[0] == "op" and token[1] in oplar
 
-    # --- GF(2^m) işlemleri -------------------------------------------------
-    def _us_al(self, taban: int, us: int) -> int:
-        """Kare al ve çarp; negatif üs için önce çarpımsal ters alınır."""
-        cisim = self.cisim
-        if us < 0:
-            taban, us = cisim.ters(taban), -us
-        sonuc = 1
-        while us:
-            if us & 1:
-                sonuc = cisim.carp(sonuc, taban)
-            taban = cisim.carp(taban, taban)
-            us >>= 1
-        return sonuc
-
     def _sabit(self, metin: str) -> int:
-        deger = int(metin, 0) if metin[:2].lower() in ("0x", "0b") else int(metin)
+        deger = _sayi(metin)
         if deger >= self.cisim.boyut:
             raise ValueError(
                 f"Sabit {metin} GF(2^{self.cisim.m}) elemanı değil "
@@ -159,8 +152,8 @@ class _Ayristirici:
                 carpanlar.append(self._carpan())
                 continue
             token = self._bak()
-            # Yan yana yazım: 2x, 3(x+1), x ters(x)
-            if token is not None and (token[0] in ("sayi", "isim") or token == ("op", "(")):
+            # Yan yana yazım: 2x, 3(x+1), x ters(x); "2 3" gibi sayı ardından sayı hata verir
+            if token is not None and (token[0] == "isim" or token == ("op", "(")):
                 carpanlar.append(self._carpan())
                 continue
             break
@@ -184,16 +177,12 @@ class _Ayristirici:
 
     def _carpan(self) -> _Ifade:
         taban = self._birincil()
-        while self._op_mu("^"):
-            self._al()
-            us = self._tamsayi()
-            onceki = taban
-
-            def us_fonk(x: int, f: _Ifade = onceki, k: int = us) -> int:
-                return self._us_al(f(x), k)
-
-            taban = us_fonk
-        return taban
+        if not self._op_mu("^"):
+            return taban
+        self._al()
+        us = self._tamsayi()
+        us_al = self.cisim.us
+        return lambda x: us_al(taban(x), us)
 
     def _tamsayi(self) -> int:
         parantezli = self._op_mu("(")
@@ -208,7 +197,7 @@ class _Ayristirici:
             raise ValueError(f"Üs bir tam sayı olmalı, {deger!r} bulundu.")
         if parantezli:
             self._bekle(")")
-        return isaret * int(deger, 0) if deger[:2].lower() in ("0x", "0b") else isaret * int(deger)
+        return isaret * _sayi(deger)
 
     def _birincil(self) -> _Ifade:
         tur, deger = self._al()
@@ -238,18 +227,21 @@ class _Ayristirici:
         raise ValueError(f"Beklenmeyen sembol: {deger!r}")
 
 
-def ifade_derle(cisim: SonluCisimBase, ifade: str) -> _Ifade:
+def _ifade_derle(cisim: SonluCisimBase, ifade: str) -> _Ifade:
     """Haritalama ifadesini verilen cisim için x -> S(x) fonksiyonuna derler."""
     if not isinstance(ifade, str):
-        raise ValueError("Haritalama ifadesi metin olmalı.")
-    return _Ayristirici(cisim, ifade).derle()
+        raise ValueError(f"Geçersiz ifade: {ifade!r} (metin olmalı)")
+    try:
+        return _Ayristirici(cisim, ifade).derle()
+    except ValueError as hata:
+        raise ValueError(f"Geçersiz ifade: '{ifade.strip()}' — {hata}") from None
 
 
 class SKutusuUretici(SKutusuUreticiBase):
     """Problem 2 implementasyonu: SKutusuUreticiBase kontratını uygular."""
 
     def olustur(self, cisim: SonluCisimBase, ifade: str) -> SBoxSonuc:
-        fonk = ifade_derle(cisim, ifade)
+        fonk = _ifade_derle(cisim, ifade)
         tablo = [0] * cisim.boyut
         for x in cisim.elemanlar("polinom"):
             tablo[x] = fonk(x)
