@@ -111,6 +111,22 @@ class TestGF2m(unittest.TestCase):
         gf = GF2m("x^4 + x + 1", kontrol=False)
         self.assertEqual(gf.uretec, 2)
 
+    def test_donma_yok(self) -> None:
+        # Önceden sonsuz döngüye giren girdiler artık hemen sonuçlanmalı.
+        for polinom in ["x + 1", "x", "1"]:
+            with self.subTest(polinom=polinom):
+                with self.assertRaisesRegex(ValueError, "Desteklenmeyen derece"):
+                    GF2m(polinom)
+        # İndirgenebilir polinom + kontrol=False: cisim oluşmaz, üreteç bulunamaz.
+        gf = GF2m("x^4 + 1", kontrol=False)
+        self.assertFalse(gf.ilkel_mi)
+        self.assertEqual(gf.uretec, 0)
+        self.assertEqual(gf.eleman_tablosu()[0].kuvvet, "-")
+
+    def test_gecersiz_sira(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Geçersiz sıra"):
+            GF2m("x^4 + x + 1").elemanlar("yanlis")
+
 
 if __name__ == "__main__":
     unittest.main()

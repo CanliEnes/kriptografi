@@ -152,10 +152,11 @@ Her grubun işi **alt görevlere** bölünmüştür. Grup içinde kişi başına
 - `ters(a)` = `us(a, boyut - 2)` (Fermat). `ters(0) == 0` kendiliğinden sağlanır. Ayrı bir arama döngüsü yazılmaz.
 
 **1e · `GF2m.__init__`, `elemanlar`, `eleman_tablosu`**
-- `__init__` şu alanları doldurur: `polinom`, `m`, `boyut`, `uretec`, `ilkel_mi`. `kontrol=True` ve polinom indirgenemez değilse `ValueError` fırlatılır. Desteklenen aralık `1 ≤ m ≤ 16`.
+- `__init__` şu alanları doldurur: `polinom`, `m`, `boyut`, `uretec`, `ilkel_mi`. `kontrol=True` ve polinom indirgenemez değilse `ValueError` fırlatılır. Desteklenen aralık `2 ≤ m ≤ 16` (m = 1'de `x` cismin elemanı değildir).
 - **Üreteç kuralı:**
   - `x` (yani `2`) elemanının mertebesi `boyut - 1` ise: `uretec = 2`, `ilkel_mi = True`.
   - Değilse: mertebesi `boyut - 1` olan **en küçük** eleman `uretec` olur, `ilkel_mi = False`.
+  - `kontrol=False` ile indirgenebilir polinom verilirse cisim oluşmaz: `uretec = 0`, `ilkel_mi = False`. Hiçbir döngü sonsuza dönmemelidir.
 - `elemanlar("polinom")` → `[0, 1, ..., boyut-1]`.
 - `elemanlar("kuvvet")` → `[0, α^0, α^1, ..., α^(boyut-2)]`.
 - `eleman_tablosu(sira)` her eleman için bir `GFElemanBilgi` döndürür:
