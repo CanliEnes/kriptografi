@@ -28,6 +28,8 @@ LAT_FORMUL = "LAT[a][b] = #{ x ∈ [0, N−1] | ⟨a, x⟩ = ⟨b, S(x)⟩ } −
 GF_BASLIK = ["Ondalık", "İkili", "Hex", "Kuvvet", "Ters", "Polinom"]
 SBOX_BASLIK = ["x", "x (İkili)", "x (Hex)", "S(x)", "S(x) (İkili)", "S(x) (Hex)"]
 KART_BASLIK = ("Cisim & Boyut", "Birebir (Evet/Hayır)", "Max DDT (δ)", "Max |LAT| & Doğrusalsızlık")
+SEMA_SINIR = 32  # Bundan büyük S-kutularında tüm eşleme çizgileri okunmaz hale gelir
+CIZGI = "#CBD5E1"
 
 
 def _tablo_doldur(
@@ -222,6 +224,149 @@ class UygulamaArayuzu(UygulamaArayuzuBase):
 
         self._ddt_agac = self._matris_sekmesi(defter, "3. DDT", DDT_FORMUL)
         self._lat_agac = self._matris_sekmesi(defter, "4. LAT", LAT_FORMUL)
+        self._sema_sekmesi(kok, defter)
+
+    def _sema_sekmesi(self, kok: tk.Tk, defter: ttk.Notebook) -> None:
+        """S-kutusunu giriş → kutu → çıkış şeklinde çizen sekmeyi kurar."""
+        self._son_sbox: SBoxSonuc | None = None
+        self._son_bilgi: dict[int, GFElemanBilgi] = {}
+        self._secili_var = tk.IntVar(kok, value=2)
+        s = tk.Frame(defter, bg=R["bg"], padx=8, pady=8)
+        defter.add(s, text="5. S-Kutusu Şeması")
+        bar = tk.Frame(s, bg=R["bg"])
+        bar.pack(fill=tk.X, pady=(0, 8))
+        tk.Label(bar, text="Giriş x:", bg=R["bg"], fg=R["metin"], font=F_KALIN).pack(side=tk.LEFT)
+        self._secim = ttk.Spinbox(bar, from_=0, to=15, width=6, textvariable=self._secili_var,
+                                  command=self._sema_ciz, font=F_KOD)
+        self._secim.pack(side=tk.LEFT, padx=(6, 12))
+        self._secim.bind("<Return>", lambda _e: self._sema_ciz())
+        tk.Label(bar, text="Bir giriş seçin ya da alttaki listeden bir girişe tıklayın; "
+                 "o girişin S-kutusundan geçip hangi çıkışa gittiği mavi ile gösterilir.",
+                 bg=R["bg"], fg=R["ikincil"], font=F_KUCUK).pack(side=tk.LEFT)
+        kutu = _kutu(s, px=0, py=0)
+        kutu.pack(fill=tk.BOTH, expand=True)
+        self._tuval = tk.Canvas(kutu, bg=R["bg"], highlightthickness=0)
+        dy = ttk.Scrollbar(kutu, orient=tk.VERTICAL, command=self._tuval.yview)
+        self._tuval.configure(yscrollcommand=dy.set)
+        dy.pack(side=tk.RIGHT, fill=tk.Y)
+        self._tuval.pack(fill=tk.BOTH, expand=True)
+        self._tuval.bind("<Configure>", lambda _e: self._sema_ciz())
+        self._tuval.bind("<MouseWheel>",
+                         lambda e: self._tuval.yview_scroll(-1 if e.delta > 0 else 1, "units"))
+
+    def _giris_sec(self, x: int) -> None:
+        self._secili_var.set(x)
+        self._sema_ciz()
+
+    def _sema_ciz(self) -> None:
+        """Üstte seçili girişin bit düzeyinde yolunu, altta tüm x → S(x) eşlemesini çizer."""
+        t, sb, bilgi = self._tuval, self._son_sbox, self._son_bilgi
+        t.delete("all")
+        if sb is None:
+            return
+        n, m, tablo = len(sb.tablo), sb.m, sb.tablo
+        try:
+            x = int(self._secili_var.get()) % n
+        except (tk.TclError, ValueError):
+            x = 0
+        y = tablo[x]
+        w = max(t.winfo_width(), 760)
+        orta = w / 2
+
+        # --- 1) Seçili giriş: bitler → S-KUTUSU → bitler
+        kare, ara = 24, 8
+        yuk = m * kare + (m - 1) * ara
+        kx0, kx1 = orta - 130, orta + 130
+        ky0 = 48
+        ky1 = ky0 + max(yuk, 96)
+        bit_y0 = ky0 + (ky1 - ky0 - yuk) / 2
+        gx, cx = kx0 - 170, kx1 + 146  # giriş ve çıkış bit karelerinin sol kenarı
+        t.create_text(gx + kare / 2, ky0 - 26, text="GİRİŞ  x", font=F_KALIN, fill=R["metin"])
+        t.create_text(cx + kare / 2, ky0 - 26, text="ÇIKIŞ  S(x)", font=F_KALIN, fill=R["metin"])
+        t.create_rectangle(kx0, ky0, kx1, ky1, fill=R["kart"], outline=R["mavi"], width=2)
+        t.create_text(orta, (ky0 + ky1) / 2 - 14, text="S-KUTUSU", font=F_BAS, fill=R["mavi"])
+        t.create_text(orta, (ky0 + ky1) / 2 + 12, text=f"S(x) = {sb.ifade}",
+                      font=F_KOD, fill=R["metin"])
+        for i in range(m):
+            bit = m - 1 - i  # en üstte en anlamlı bit
+            yy = bit_y0 + i * (kare + ara)
+            for sol, deger in ((gx, x), (cx, y)):
+                bir = deger >> bit & 1
+                t.create_rectangle(sol, yy, sol + kare, yy + kare, outline=R["mavi"],
+                                   fill=R["mavi"] if bir else R["bg"])
+                t.create_text(sol + kare / 2, yy + kare / 2, text=str(bir), font=F_KALIN,
+                              fill=R["beyaz"] if bir else R["mavi"])
+            t.create_text(gx - 8, yy + kare / 2, text=f"b{bit}", anchor=tk.E,
+                          font=F_KUCUK, fill=R["ikincil"])
+            t.create_text(cx + kare + 8, yy + kare / 2, text=f"b{bit}", anchor=tk.W,
+                          font=F_KUCUK, fill=R["ikincil"])
+            t.create_line(gx + kare, yy + kare / 2, kx0, yy + kare / 2, fill=R["mavi"],
+                          width=2, arrow=tk.LAST)
+            t.create_line(kx1, yy + kare / 2, cx, yy + kare / 2, fill=R["mavi"],
+                          width=2, arrow=tk.LAST)
+        alt = ky1 + 22
+        t.create_text(gx + kare / 2, alt, text=f"{bilgi[x].hex}  =  {x}", font=F_KOD,
+                      fill=R["metin"])
+        t.create_text(cx + kare / 2, alt, text=f"{bilgi[y].hex}  =  {y}", font=F_KOD,
+                      fill=R["metin"])
+        t.create_text(orta, alt + 28, font=F_DEG, fill=R["mavi"],
+                      text=f"S({bilgi[x].hex}) = {bilgi[y].hex}     "
+                           f"({bilgi[x].ikili}  →  {bilgi[y].ikili})")
+
+        # --- 2) Tüm girişler: x sütunu → kutu → S(x) sütunu
+        y0 = alt + 130
+        if n > SEMA_SINIR:
+            t.create_text(orta, y0 - 30, width=w - 80, font=F_UI, fill=R["ikincil"],
+                          text=f"{n} elemanlı S-kutusunda tüm eşleme çizgileri birbirine girer; "
+                               f"bu yüzden tam çizim {SEMA_SINIR} elemana kadar gösterilir. "
+                               "Yukarıdan istediğiniz girişi seçerek yolunu izleyebilirsiniz.")
+            t.configure(scrollregion=t.bbox("all"))
+            return
+        sat, yari = 28, 56
+        lx, rx = orta - 300, orta + 300
+        gelen = [0] * n
+        for v in tablo:
+            gelen[v] += 1
+        t.create_text(orta, y0 - 52, font=F_KALIN, fill=R["metin"],
+                      text="Tüm girişlerin eşlemesi: her ok bir x değerini S(x) değerine bağlar")
+        t.create_text(lx, y0 - 26, text="Giriş x", font=F_KALIN, fill=R["metin"])
+        t.create_text(rx, y0 - 26, text="Çıkış S(x)", font=F_KALIN, fill=R["metin"])
+        t.create_rectangle(orta - 110, y0 - 14, orta + 110, y0 + (n - 1) * sat + 14,
+                           fill=R["kart"], outline=R["kenar"])
+        t.create_text(orta, y0 - 26, text="S-KUTUSU", font=F_KALIN, fill=R["mavi"])
+        for i in range(n):
+            if i != x:
+                t.create_line(lx + yari, y0 + i * sat, rx - yari, y0 + tablo[i] * sat,
+                              fill=CIZGI, arrow=tk.LAST)
+        t.create_line(lx + yari, y0 + x * sat, rx - yari, y0 + y * sat, fill=R["mavi"],
+                      width=3, arrow=tk.LAST)
+        for i in range(n):
+            yy = y0 + i * sat
+            etiket = f"{bilgi[i].hex}  {bilgi[i].ikili}"
+            secili_g = i == x
+            t.create_rectangle(lx - yari, yy - 11, lx + yari, yy + 11, tags=(f"g{i}",),
+                               fill=R["mavi"] if secili_g else R["bg"],
+                               outline=R["mavi"] if secili_g else R["kenar"])
+            t.create_text(lx, yy, text=etiket, font=F_KOD, tags=(f"g{i}",),
+                          fill=R["beyaz"] if secili_g else R["metin"])
+            t.tag_bind(f"g{i}", "<Button-1>", lambda _e, i=i: self._giris_sec(i))
+            t.tag_bind(f"g{i}", "<Enter>", lambda _e: t.configure(cursor="hand2"))
+            t.tag_bind(f"g{i}", "<Leave>", lambda _e: t.configure(cursor=""))
+            if i == y:
+                dolgu, kenar, yazi = R["mavi"], R["mavi"], R["beyaz"]
+            elif gelen[i] == 0:
+                dolgu, kenar, yazi = R["kart"], R["kenar"], R["ikincil"]
+            elif gelen[i] > 1:
+                dolgu, kenar, yazi = R["hata_bg"], R["hata"], R["hata"]
+            else:
+                dolgu, kenar, yazi = R["bg"], R["kenar"], R["metin"]
+            t.create_rectangle(rx - yari, yy - 11, rx + yari, yy + 11, fill=dolgu, outline=kenar)
+            t.create_text(rx, yy, text=etiket, font=F_KOD, fill=yazi)
+        if not sb.birebir:
+            t.create_text(orta, y0 + n * sat + 12, font=F_KUCUK, fill=R["hata"],
+                          text="Birebir değil: kırmızı çıkışlara birden fazla giriş gidiyor, "
+                               "gri çıkışlara hiçbir giriş gitmiyor.")
+        t.configure(scrollregion=(0, 0, w, t.bbox("all")[3] + 20))
 
     def _guncelle(self) -> None:
         try:
@@ -265,6 +410,10 @@ class UygulamaArayuzu(UygulamaArayuzuBase):
                       [(bilgi[i].hex, *r) for i, r in enumerate(analiz.ddt)], gen)
         _tablo_doldur(self._lat_agac, ["a \\ b", *hx],
                       [(bilgi[i].hex, *r) for i, r in enumerate(analiz.lat)], gen)
+
+        self._son_sbox, self._son_bilgi = sbox, bilgi
+        self._secim.configure(to=n - 1)
+        self._sema_ciz()
 
     def _gf_doldur(self, elemanlar: list[GFElemanBilgi]) -> None:
         satirlar = [(e.ondalik, e.ikili, e.hex, e.kuvvet, e.ters, e.polinom) for e in elemanlar]
