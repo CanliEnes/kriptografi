@@ -107,4 +107,22 @@ Grup 1 (src/gf2m) ──► Grup 2 (src/sbox) ──► Grup 3 (src/ui) ◄─�
 > `AGENTS.md` ve `src/contracts.py` dosyasını oku. Sadece `src/sbox/generator.py`, `src/sbox/analysis.py` ve `tests/test_sbox_analysis.py` dosyalarında çalış. `src.gf2m`'yi import etmeden yalnızca `SonluCisimBase` kontratını kullanarak `SKutusuUretici` (Problem 2) ve `Kriptanaliz` (Problem 3: DDT ve LAT) sınıflarını tamamla. `tests/test_sbox_analysis.py` içindeki `@unittest.skip` satırını kaldırıp tüm testlerin geçtiğini doğrula.
 
 ### Grup 3 Görev Kartı (`feat/grup3-ui`)
-> `AGENTS.md` ve `src/contracts.py` dosyasını oku. Sadece `src/ui/window.py` ve `tests/test_ui.py` dosyalarında çalış. `UygulamaArayuzuBase` kontratını uygulayan Tkinter tabanlı `UygulamaArayuzu` sınıfını yaz. Polinom ve haritalama fonksiyonu girişleri, GF(2^m) eleman tablosu, S-kutusu, DDT ve LAT tablolarını sekmeli olarak göster; `self.cisim_sinifi`, `self.sbox_uretici` ve `self.analizci` üzerinden çalış. `tests/test_contracts.py`'deki gibi mock sınıflarla arayüzü bağımsız olarak test et.
+> `AGENTS.md` ve `src/contracts.py` dosyasını oku. Sadece `src/ui/window.py` ve `tests/test_ui.py` dosyalarında çalış. `UygulamaArayuzuBase` kontratını uygulayan Tkinter (`ttk.Style` `clam` teması) tabanlı **sade, temiz beyaz temalı** `UygulamaArayuzu` sınıfını yaz. Yalnızca `self.cisim_sinifi`, `self.sbox_uretici` ve `self.analizci` üzerinden çalış (`src.gf2m` veya `src.sbox` import etme). `tests/test_contracts.py`'deki gibi mock sınıflarla arayüzü bağımsız olarak test et.
+
+#### Grup 3 İçin Beyaz Tema UI Tasarım Rehberi
+- **Renk Paleti:**
+  - Ana arka plan: `#FFFFFF` | Kart / üst panel yüzeyi: `#F8FAFC` | Kenarlık: `#E2E8F0`
+  - Ana metin: `#0F172A` | İkincil / ipucu metni: `#64748B`
+  - Birincil buton: `#2563EB` (hover `#1D4ED8`, yazı `#FFFFFF`)
+  - Başarı: `#16A34A` (zemin `#F0FDF4`) | Hata: `#DC2626` (zemin `#FEF2F2`)
+- **Yazı Tipleri:** Başlık ve kontroller `Segoe UI` (10–13 pt); tablo, ikili/hex ve DDT/LAT matrisleri `Consolas` (10 pt, sabit genişlik).
+- **Ekran Düzeni (3 Sade Katman):**
+  1. **Üst Kontrol Kartı:** İndirgenemez polinom girişi (`x^4 + x + 1`), haritalama fonksiyonu girişi (`x^-1`), sağda `Hesapla` butonu (`Enter` destekli) ve altta 3–4 hızlı örnek butonu.
+  2. **Özet Metrik Çubuğu (4 Mini Beyaz Kart):** `Cisim & Boyut`, `Birebir (Evet/Hayır)`, `Max DDT (δ)`, `Max |LAT| & Doğrusalsızlık`.
+  3. **4 Sekmeli Alan (`ttk.Notebook`):**
+     - `1. GF(2^m)`: `Polinom Sırası / Kuvvet Sırası (α^k)` seçimi + zebra satırlı tablo (`Ondalık | İkili | Hex | Kuvvet | Ters | Polinom`).
+     - `2. S-Kutusu`: Üstte kopyalanabilir dizi kutusu, altta `x → S(x)` tablosu.
+     - `3. DDT`: Üstte formül açıklaması + yatay/dikey kaydırmalı monospace matris.
+     - `4. LAT`: Üstte formül açıklaması + yatay/dikey kaydırmalı monospace matris.
+- **Davranış:** Açılışta varsayılan örnek (`x^4 + x + 1`, `x^-1`) otomatik hesaplı gelsin; hatalı girişlerde uygulama çökmeden üstte ince kırmızı uyarı şeridi gösterilsin.
+
