@@ -1,6 +1,6 @@
 # AGENTS.md — Bilgi İşleme ve Kriptografi Ortak Çalışma Rehberi
 
-Bu belge, projede çalışan **tüm ekip üyeleri ve yapay zekâ kodlama ajanları** için tek kaynak (source of truth) niteliğindedir. Çakışmasız, paralel ve hızlı geliştirme için aşağıdaki mimari ve kurallara uyulur.
+Bu belge, projede çalışan **tüm ekip üyeleri ve yapay zekâ kodlama ajanları** için tek kaynak (source of truth) niteliğindedir. Proje yöneticisi tarafından belirlenen bu mimari sayesinde **3 grup paralel, çakışmasız ve birbirini beklemeden** geliştirme yapabilir.
 
 ---
 
@@ -15,59 +15,66 @@ Bu belge, projede çalışan **tüm ekip üyeleri ve yapay zekâ kodlama ajanlar
 
 ## 2. 3 Grup İş Bölümü ve Dosya Sahipliği
 
-Her grup yalnızca **kendi sorumlu olduğu dosyalarda** değişiklik yapar. Bu sayede 3 grup aynı anda paralel çalışabilir ve merge çakışması (conflict) yaşanmaz.
+Her grup **yalnızca kendi klasöründeki ve kendi test dosyasındaki** kodları değiştirir.
 
-| Grup | Sorumlu Olduğu Problemler | Branch Adı | Sahip Olduğu Dosyalar | Uyguladığı Kontrat (`contracts.py`) |
+| Rol / Grup | Sorumlu Olduğu Alan | Branch | Sahip Olduğu Dosyalar | Uyguladığı Kontrat (`src/contracts.py`) |
 | :--- | :--- | :--- | :--- | :--- |
-| **Grup 1** | Problem 1 — $GF(2^m)$ Eleman Üretimi & Cisim Aritmetiği | `feat/grup1-gf2m` | `gf2m.py`, `tests/test_gf2m.py` | `SonluCisimBase` (`GF2m`) |
-| **Grup 2** | Problem 2 & 3 — S-Kutusu + DDT / LAT Analizi | `feat/grup2-sbox-analiz` | `sbox.py`, `analiz.py`, `tests/test_sbox_analiz.py` | `SKutusuUreticiBase`, `KriptanalizBase` |
-| **Grup 3** | Problem 4 — Kullanıcı Arayüzü & Entegrasyon | `feat/grup3-ui` | `ui.py`, `app.py`, `tests/test_ui.py` | `UygulamaArayuzuBase` |
+| **Yönetici / Mimar** | Proje iskeleti, kontratlar, PR inceleme & merge | `main` | `AGENTS.md`, `README.md`, `src/contracts.py`, `app.py`, `tests/test_contracts.py` | Tüm soyutlamalar |
+| **Grup 1** | Problem 1 — $GF(2^m)$ Eleman Üretimi & Aritmetik | `feat/grup1-gf2m` | `src/gf2m/*`, `tests/test_gf2m.py` | `SonluCisimBase` (`GF2m`) |
+| **Grup 2** | Problem 2 & 3 — S-Kutusu + DDT / LAT Analizi | `feat/grup2-sbox-analiz` | `src/sbox/*`, `tests/test_sbox_analysis.py` | `SKutusuUreticiBase`, `KriptanalizBase` |
+| **Grup 3** | Problem 4 — Kullanıcı Arayüzü (UI) | `feat/grup3-ui` | `src/ui/*`, `tests/test_ui.py` | `UygulamaArayuzuBase` |
 
-### Hedef Klasör Yapısı
+### Proje Klasör Yapısı
 
 ```text
 kriptografi/
-├── AGENTS.md                 # Ortak çalışma rehberi (bu dosya)
-├── contracts.py              # Ortak ABC arayüzleri ve veri modelleri (SABİT SÖZLEŞME)
-├── gf2m.py                   # [Grup 1] GF2m(polinom) sınıfı ve polinom yardımcıları
-├── sbox.py                   # [Grup 2] Haritalama fonksiyonundan S-kutusu üretici
-├── analiz.py                 # [Grup 2] DDT ve LAT hesaplayıcı
-├── ui.py                     # [Grup 3] Tkinter (veya seçilen) kullanıcı arayüzü
-├── app.py                    # [Grup 3] Uygulama giriş noktası (tüm grupları bağlar)
+├── AGENTS.md                   # Ekip & ajan kuralları + grup görev kartları (bu dosya)
+├── README.md                   # Hızlı başlangıç ve çalıştırma rehberi
+├── app.py                      # Giriş noktası (tüm grupları DI ile bağlar)
+├── src/
+│   ├── __init__.py
+│   ├── contracts.py            # [SABİT SÖZLEŞME] Ortak dataclass ve ABC arayüzleri
+│   ├── gf2m/                   # [GRUP 1]
+│   │   ├── __init__.py
+│   │   └── field.py            # GF2m(SonluCisimBase)
+│   ├── sbox/                   # [GRUP 2]
+│   │   ├── __init__.py
+│   │   ├── generator.py        # SKutusuUretici(SKutusuUreticiBase)
+│   │   └── analysis.py         # Kriptanaliz(KriptanalizBase)
+│   └── ui/                     # [GRUP 3]
+│       ├── __init__.py
+│       └── window.py           # UygulamaArayuzu(UygulamaArayuzuBase)
 └── tests/
-    ├── test_gf2m.py          # [Grup 1]
-    ├── test_sbox_analiz.py   # [Grup 2]
-    └── test_ui.py            # [Grup 3]
+    ├── test_contracts.py       # [YÖNETİCİ] Kontrat ve mock uçtan uca akış testi
+    ├── test_gf2m.py            # [GRUP 1] Kabul testleri
+    ├── test_sbox_analysis.py   # [GRUP 2] Kabul testleri
+    └── test_ui.py              # [GRUP 3] Arayüz testleri
 ```
 
 ---
 
 ## 3. Soyutlama (Abstraction) ve Bağımlılık Kuralları
 
-Modüller arası veri akışı tek yönlüdür ve `contracts.py` üzerinden yürür:
-
 ```text
-Grup 1 (GF2m) ──► Grup 2 (SKutusuUretici, Kriptanaliz) ──► Grup 3 (UI / app.py)
-       └────────────────────── contracts.py ──────────────────────┘
+Grup 1 (src/gf2m) ──► Grup 2 (src/sbox) ──► Grup 3 (src/ui) ◄── app.py
+         └────────────── src/contracts.py ──────────────┘
 ```
 
-1. **`contracts.py` değiştirilmez:** Grup branch'lerinde `contracts.py` dosyasına dokunmayın. Bir imza değişikliği gerekirse ekipçe anlaşıp önce `main` üzerinde ayrı bir PR ile güncelleyin.
-2. **Bağımlılık yönü:**
-   - **Grup 1 (`gf2m.py`):** Yalnızca `contracts.py` ve Python standart kütüphanesini kullanır. Diğer grupların dosyalarını import **etmez**.
-   - **Grup 2 (`sbox.py`, `analiz.py`):** `contracts.py` üzerinden `SonluCisimBase` tipine bağımlı yazılır. Grup 1 merge edilene kadar basit bir mock/sahte cisimle kendi testlerini çalıştırabilir.
-   - **Grup 3 (`ui.py`, `app.py`):** Arayüz sınıflarını `contracts.py` kontratlarına göre tasarlar (bağımlılık enjeksiyonu: `cisim_sinifi`, `sbox_uretici`, `analizci`). Diğer gruplar bitmeden sahte (mock) verilerle UI'ı tamamen çalışır hale getirebilir; `main`'de birleşince gerçek sınıfları `app.py` içinde bağlar.
-3. **Sıfır dış bağımlılık (tercih):** Python 3.10+ standart kütüphanesi (`tkinter`, `dataclasses`, `abc`, `re`, `unittest`) ile her makinede `pip install` gerektirmeden çalışması hedeflenir.
+1. **`src/contracts.py` değiştirilmez:** Grup branch'lerinde `src/contracts.py` ve `app.py` dosyalarına dokunmayın. Kontratta değişiklik gerekirse proje yöneticisiyle konuşup `main` üzerinde ayrı bir PR ile güncelleyin.
+2. **Çapraz bağımlılık yasağı:**
+   - **Grup 1 (`src/gf2m/`):** Yalnızca `src.contracts` ve Python standart kütüphanesini kullanır.
+   - **Grup 2 (`src/sbox/`):** Yalnızca `src.contracts` (`SonluCisimBase`) tipine bağımlıdır; `src.gf2m` modülünü doğrudan import **etmez**. Grup 1 bitmeden mock cisimle testlerini çalıştırır.
+   - **Grup 3 (`src/ui/`):** Yalnızca `src.contracts` üzerinden çalışır (`self.cisim_sinifi`, `self.sbox_uretici`, `self.analizci`). `src.gf2m` veya `src.sbox` import **etmez**. Grup 1 ve 2 bitmeden sahte (mock) sınıflarla arayüzünü geliştirip test edebilir.
+3. **Sıfır dış bağımlılık:** Python 3.10+ standart kütüphanesi (`tkinter`, `dataclasses`, `abc`, `re`, `unittest`) kullanılır; ek paket kurulmasına gerek kalmaz.
 
 ---
 
-## 4. Matematiksel Standartlar (Tüm Gruplar İçin Ortak)
+## 4. Matematiksel Standartlar (Ortak Kabul)
 
-Uyumsuzluk yaşamamak için 3 grup da aşağıdaki kuralları kabul eder:
-
-- **Eleman temsili:** $GF(2^m)$ elemanları `0 .. 2^m - 1` arası `int` (bit maskesi) olarak taşınır. Örnek: $x^3 + x + 1 \leftrightarrow \texttt{0b1011} = 11$.
-- **Çarpımsal ters ($0^{-1}$):** AES/kriptografi standardına göre $0$'ın tersi $0$ kabul edilir (`ters(0) == 0`).
-- **Polinom girişi:** `"x^4 + x + 1"`, `"10011"`, `"0x13"` veya `int` kabul edilir; indirgenemez olmayan polinom reddedilir (`ValueError`).
-- **Haritalama sözdizimi (Grup 2):** Kullanıcı üs için `^` yazabilmelidir (ör. `x^-1`, `x^3 + x + 1`, `2*x^-1 + 1`).
+- **Eleman temsili:** $GF(2^m)$ elemanları `0 .. 2^m - 1` aralığında `int` (bit maskesi) olarak taşınır. Örn: $x^3 + x + 1 \leftrightarrow \texttt{0b1011} = 11$.
+- **Çarpımsal ters ($0^{-1}$):** AES standardına göre `ters(0) == 0`.
+- **Polinom formatı (Grup 1):** `"x^4 + x + 1"`, `"10011"`, `"0x13"` ve `int` desteklenir; indirgenemez olmayan polinom `ValueError` fırlatır.
+- **Haritalama formatı (Grup 2):** Kullanıcı üs için `^` yazabilmelidir (ör. `x^-1`, `x^3`, `x^3 + x + 1`, `2*x^-1 + 1`, `ters(x) + 3`).
 - **DDT tanımı (Grup 2):**
   $$\text{DDT}[\Delta x][\Delta y] = \#\{x \in [0, N-1] \mid S(x) \oplus S(x \oplus \Delta x) = \Delta y\}$$
 - **LAT tanımı (Grup 2, sapma/bias formu):**
@@ -75,16 +82,29 @@ Uyumsuzluk yaşamamak için 3 grup da aşağıdaki kuralları kabul eder:
 
 ---
 
-## 5. Git ve Ajan Çalışma Kuralları
+## 5. Git ve Test İş Akışı
 
-1. **`main` dalına doğrudan geliştirme commit'i atmayın.** Her grup kendi dalında (`feat/grup1-gf2m`, `feat/grup2-sbox-analiz`, `feat/grup3-ui`) çalışır.
-2. **Başka grubun dosyasına dokunmayın.** Kendi dosyanız dışında bir şey gerekiyorsa önce ekip arkadaşınıza haber verin.
-3. **Kısa, okunabilir, Türkçe yorumlu kod yazın.** Fonksiyon ve sınıf isimleri açık, docstring'li ve tip etiketli (type hints) olmalıdır.
-4. **Test zorunluluğu:** PR açmadan önce kendi testleriniz geçmelidir:
+1. `main` dalına doğrudan commit atmayın. Önce kendi branch'inizi açın:
    ```bash
-   python -m unittest discover -s tests
+   git checkout main && git pull
+   git checkout -b feat/grupX-...
    ```
-5. **Birleştirme sırası (önerilen):**
-   1. `feat/grup1-gf2m` → `main`
-   2. `feat/grup2-sbox-analiz` → `main`
-   3. `feat/grup3-ui` → `main` (son entegrasyon `app.py`)
+2. Kendi test dosyanızdaki `@unittest.skip` dekoratörünü kaldırın, gerekirse ek testler yazın.
+3. PR açmadan önce tüm test paketini çalıştırın:
+   ```bash
+   python -m unittest discover -s tests -v
+   ```
+4. Tüm testler yeşil olduğunda branch'inizi pushlayıp `main`'e Pull Request açın.
+
+---
+
+## 6. Gruplar İçin Hazır Görev Kartları (Ajan / Ekip Yönlendirme)
+
+### Grup 1 Görev Kartı (`feat/grup1-gf2m`)
+> `AGENTS.md` ve `src/contracts.py` dosyasını oku. Sadece `src/gf2m/field.py` ve `tests/test_gf2m.py` dosyalarında çalış. `SonluCisimBase` kontratını uygulayan `GF2m` sınıfını ve `polinom_ayristir`, `polinom_metne_cevir`, `indirgenemez_mi` fonksiyonlarını tamamla. `tests/test_gf2m.py` içindeki `@unittest.skip` satırını kaldırıp `python -m unittest discover -s tests -v` komutunun tamamen geçtiğini doğrula.
+
+### Grup 2 Görev Kartı (`feat/grup2-sbox-analiz`)
+> `AGENTS.md` ve `src/contracts.py` dosyasını oku. Sadece `src/sbox/generator.py`, `src/sbox/analysis.py` ve `tests/test_sbox_analysis.py` dosyalarında çalış. `src.gf2m`'yi import etmeden yalnızca `SonluCisimBase` kontratını kullanarak `SKutusuUretici` (Problem 2) ve `Kriptanaliz` (Problem 3: DDT ve LAT) sınıflarını tamamla. `tests/test_sbox_analysis.py` içindeki `@unittest.skip` satırını kaldırıp tüm testlerin geçtiğini doğrula.
+
+### Grup 3 Görev Kartı (`feat/grup3-ui`)
+> `AGENTS.md` ve `src/contracts.py` dosyasını oku. Sadece `src/ui/window.py` ve `tests/test_ui.py` dosyalarında çalış. `UygulamaArayuzuBase` kontratını uygulayan Tkinter tabanlı `UygulamaArayuzu` sınıfını yaz. Polinom ve haritalama fonksiyonu girişleri, GF(2^m) eleman tablosu, S-kutusu, DDT ve LAT tablolarını sekmeli olarak göster; `self.cisim_sinifi`, `self.sbox_uretici` ve `self.analizci` üzerinden çalış. `tests/test_contracts.py`'deki gibi mock sınıflarla arayüzü bağımsız olarak test et.
