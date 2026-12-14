@@ -1,44 +1,115 @@
 """
-[GRUP 1] Problem 1 (GF(2^m)) kabul testleri iskeleti.
+[GRUP 1] Problem 1 (GF(2^m)) kabul testleri.
 
-Grup 1 implementasyonu tamamlandığında `@unittest.skip` satırını kaldırıp
-`python -m unittest tests/test_gf2m.py` ile doğrulayın.
+AGENTS.md Bölüm 7.1'deki kabul değerleri burada doğrulanır.
+`python -m unittest discover -s tests -v` ile çalıştırılır.
 """
 
 import unittest
 
 from src.contracts import GFElemanBilgi
-from src.gf2m import GF2m, indirgenemez_mi, polinom_ayristir
+from src.gf2m import (
+    GF2m,
+    indirgenemez_mi,
+    polinom_ayristir,
+    polinom_metne_cevir,
+)
 
 
-@unittest.skip("Grup 1 implementasyonu tamamlandığında bu satırı kaldırın.")
-class TestGF2m(unittest.TestCase):
-    def test_polinom_ve_indirgenemezlik(self) -> None:
+class TestPolinom(unittest.TestCase):
+    def test_ayristirma_dort_bicim(self) -> None:
+        # Aynı polinom (x^4 + x + 1) dört farklı biçimde de 0b10011 olmalı.
         self.assertEqual(polinom_ayristir("x^4 + x + 1"), 0b10011)
         self.assertEqual(polinom_ayristir("10011"), 0b10011)
+        self.assertEqual(polinom_ayristir("0x13"), 0b10011)
+        self.assertEqual(polinom_ayristir(19), 0b10011)
+
+    def test_metne_cevir(self) -> None:
+        self.assertEqual(polinom_metne_cevir(0b1011), "x^3 + x + 1")
+        self.assertEqual(polinom_metne_cevir(0b10011), "x^4 + x + 1")
+        self.assertEqual(polinom_metne_cevir(0), "0")
+
+    def test_gecersiz_girdi_valueerror(self) -> None:
+        for kotu in ["", "x^", "y + 1", "0xZZ", "12", -3]:
+            with self.assertRaises(ValueError):
+                polinom_ayristir(kotu)
+
+    def test_indirgenemezlik(self) -> None:
         self.assertTrue(indirgenemez_mi("x^4 + x + 1"))
         self.assertFalse(indirgenemez_mi("x^4 + 1"))
+        # AGENTS 7.1: m = 4'teki indirgenemez polinomlar yalnızca bunlardır.
+        indirgenemezler = [p for p in range(0b10000, 0b100000) if indirgenemez_mi(p)]
+        self.assertEqual(indirgenemezler, [0b10011, 0b11001, 0b11111])
 
+
+class TestGF2m(unittest.TestCase):
     def test_gf2_4_elemanlar_ve_aritmetik(self) -> None:
         gf = GF2m("x^4 + x + 1")
         self.assertEqual(gf.m, 4)
         self.assertEqual(gf.boyut, 16)
+        self.assertTrue(gf.ilkel_mi)
+        self.assertEqual(gf.uretec, 2)
         self.assertEqual(set(gf.elemanlar("polinom")), set(range(16)))
         self.assertEqual(set(gf.elemanlar("kuvvet")), set(range(16)))
+        # AGENTS 7.1 kabul dizisi: α^0 .. α^14.
+        self.assertEqual(
+            gf.elemanlar("kuvvet")[1:],
+            [1, 2, 4, 8, 3, 6, 12, 11, 5, 10, 7, 14, 15, 13, 9],
+        )
 
         tablo = gf.eleman_tablosu()
         self.assertEqual(len(tablo), 16)
         self.assertIsInstance(tablo[0], GFElemanBilgi)
+        self.assertIsNone(tablo[0].kuvvet_indeksi)
+        self.assertEqual(tablo[0].kuvvet, "-")
+        # 11 elemanının tüm gösterimleri (AGENTS 7.1 örnek satırı).
+        e11 = tablo[11]
+        self.assertEqual(e11.ondalik, 11)
+        self.assertEqual(e11.ikili, "1011")
+        self.assertEqual(e11.hex, "0xB")
+        self.assertEqual(e11.polinom, "x^3 + x + 1")
+        self.assertEqual(e11.kuvvet_indeksi, 7)
+        self.assertEqual(e11.kuvvet, "α^7")
+        self.assertEqual(e11.ters, 5)
 
         self.assertEqual(gf.ters(0), 0)
         for a in range(1, 16):
             self.assertEqual(gf.carp(a, gf.ters(a)), 1)
+
+    def test_topla_ve_us(self) -> None:
+        gf = GF2m("x^4 + x + 1")
+        self.assertEqual(gf.topla(0b1010, 0b0110), 0b1100)
+        self.assertEqual(gf.us(2, 4), 3)          # α^4 = 3
+        self.assertEqual(gf.us(2, 0), 1)
+        self.assertEqual(gf.us(5, -1), gf.ters(5))
+        self.assertEqual(gf.us(0, -1), 0)         # ters(0) = 0 -> 0
+
+    def test_gf2_3_tersler(self) -> None:
+        # AGENTS 7.1: x^3 + x + 1 altında tüm tersler.
+        gf = GF2m("x^3 + x + 1")
+        self.assertEqual([gf.ters(a) for a in range(8)], [0, 1, 5, 6, 7, 2, 3, 4])
+
+    def test_indirgenemez_ama_ilkel_degil(self) -> None:
+        # AGENTS 7.1: indirgenemez ama ilkel değil; x'in mertebesi 5, üreteç 3 olur.
+        gf = GF2m("x^4 + x^3 + x^2 + x + 1")
+        self.assertFalse(gf.ilkel_mi)
+        self.assertEqual(gf.uretec, 3)
+        self.assertEqual(set(gf.elemanlar("kuvvet")), set(range(16)))
 
     def test_aes_gf2_8_standart_degerler(self) -> None:
         aes = GF2m("x^8 + x^4 + x^3 + x + 1")
         self.assertEqual(aes.boyut, 256)
         self.assertEqual(aes.carp(0x57, 0x83), 0xC1)
         self.assertEqual(aes.ters(0x53), 0xCA)
+        # m = 8'de hex iki haneli ve sıfır dolgulu olmalı.
+        self.assertEqual(aes.eleman_tablosu()[11].hex, "0x0B")
+
+    def test_indirgenemezlik_kontrolu(self) -> None:
+        with self.assertRaises(ValueError):
+            GF2m("x^4 + 1")
+        # kontrol=False indirgenemezlik kontrolünü atlar; geçerli polinomla sorunsuz kurulur.
+        gf = GF2m("x^4 + x + 1", kontrol=False)
+        self.assertEqual(gf.uretec, 2)
 
 
 if __name__ == "__main__":
